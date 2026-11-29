@@ -340,8 +340,23 @@
     group.name = 'exhibition';
     group.position.set(EIGHT.x, 0, EIGHT.z);
     group.add(terrain, cliffs, ...waters);
+    // 김은진: stepping into the south lake sets her pencil droplets floating round you.
+    const southZ = lakes[0].z * LAND, southR = lakes[0].r * LAND;
+    const dropletLake = root.createDropletLake(T, {
+      group, anchorX: EIGHT.x, anchorZ: EIGHT.z,
+      lakeZ: southZ, lakeR: southR, waterLevel,
+      src: asset ? asset('work-03-droplet-3d.mp4') : './assets/work-03-droplet-3d.mp4',
+      bed: (x, z) => surfaceLocal(x / LAND, z / LAND)
+    });
+    // The ending lake drives the underwater look; this lends it the south lake as well.
+    function southUnder(camera) {
+      const camDist = Math.hypot(camera.position.x - EIGHT.x, camera.position.z - EIGHT.z - southZ);
+      const camInside = 1 - T.MathUtils.smoothstep(camDist, southR * 0.72, southR + 3);
+      const camDepth = 1 - T.MathUtils.smoothstep(camera.position.y, waterLevel - 0.85, waterLevel + 0.05);
+      return camInside * camDepth * 0.82;
+    }
     const endingLake = root.createEndingLake(T, {
-      group, asset, waterUnder, waterMood,
+      group, asset, waterUnder, waterMood, extraGrade: southUnder,
       anchorX: EIGHT.x, anchorZ: EIGHT.z,
       lakeZ: lakes[1].z * LAND, lakeR: lakes[1].r * LAND, waterLevel, renderer,
       bed: (x, z) => surfaceLocal(x / LAND, z / LAND)
@@ -372,13 +387,7 @@
       });
     }
 
-    const siteColors = ['#ff003c', '#ff5800', '#009600', '#009ec8', '#103cff', '#7000ff', '#fa009b', '#bc6900', '#00a976', '#0080ff', '#ef2400', '#b400ed'];
-    const mapSites = SITES.map(([lx, lz], index) => ({
-      id: index + 1,
-      x: lx,
-      z: lz,
-      color: siteColors[index % siteColors.length]
-    }));
+    const mapSites = SITES.map(([lx, lz], index) => ({id: index + 1, x: lx, z: lz}));
     const map = buildMap({
       localOf,
       worldOf: (lx, lz) => [EIGHT.x + lx * LAND, EIGHT.z + lz * LAND],
@@ -494,6 +503,7 @@
           water.visible = !water.userData.grazing;
         }
         endingLake.update(now * 0.001, x, z, bodyY, camera);
+        dropletLake.update(now * 0.001, x, z, bodyY, camera);
         latest.x = x;
         latest.z = z;
         camera.getWorldDirection(heading);
@@ -663,10 +673,16 @@
     };
     const pathOf = arr => 'M' + arr.map(pt => pt.map(n => n.toFixed(2)).join(',')).join('L') + 'Z';
 
+    // The island is printed as one ink stamp; the lakes and the numbers are knocked out of it.
+    // FIT is how much of the 180-unit frame the island may take, leaving a margin all round.
+    const FIT = 148;
     svg.replaceChildren();
+    const defs = el('defs', {}, svg);
+    const lift = el('filter', {id: 'atlas-lift', x: '-10%', y: '-10%', width: '120%', height: '120%'}, defs);
+    el('feDropShadow', {dx: '0', dy: '3', stdDeviation: '4', 'flood-color': '#1b262a', 'flood-opacity': '.25'}, lift);
     const layer = el('g', {class: 'map-layer'}, svg);
     const group = el('g', {}, layer);
-    const base = el('g', {}, group);
+    const base = el('g', {filter: 'url(#atlas-lift)'}, group);
     const contour = [];
     for (let z = opts.zMin; z <= opts.zMax; z += 1) {
       const e = opts.edges(z);
@@ -676,35 +692,64 @@
       const e = opts.edges(z);
       contour.push([e[0], z]);
     }
-    el('path', {class: 'island', d: pathOf(contour), fill: '#8c9d8e', 'fill-opacity': '.20', stroke: '#677e76', 'stroke-width': '1.6'}, base);
+    el('path', {class: 'island', d: pathOf(contour)}, base);
     for (const lake of opts.lakes) {
       const ring = [];
       for (let i = 0; i < 96; i++) {
         const a = i * Math.PI / 48, r = opts.shoreRadius(lake, a);
         ring.push([r * Math.cos(a), lake.z + r * Math.sin(a)]);
       }
-      el('path', {class: 'lake', d: pathOf(ring), fill: '#101010', stroke: 'none'}, base);
+      el('path', {class: 'lake', d: pathOf(ring)}, base);
+      el('path', {class: 'lake-edge', d: pathOf(ring)}, group);
+    }
+
+    // Numbers sit in the ink, so a number close to the shore or a lake is nudged inward
+    // until its whole box (plus a little air) lies on land. Numbers in a lake stay put.
+    const inLake = (x, z, pad) => opts.lakes.some(lake =>
+      Math.hypot(x, z - lake.z) < opts.shoreRadius(lake, Math.atan2(z - lake.z, x)) + pad);
+    const onLand = (x, z) => {
+      if (z <= opts.zMin || z >= opts.zMax) return false;
+      const e = opts.edges(z);
+      return x > e[0] && x < e[1];
+    };
+    function labelSpot(site) {
+      if (inLake(site.x, site.z, 0)) return {x: site.x, z: site.z, lake: true};
+      // Half the number's box in island units, with generous air so it never hugs the shore.
+      const halfW = site.id >= 10 ? 16 : 12, halfH = 13;
+      const probes = [[-halfW, -halfH], [halfW, -halfH], [-halfW, halfH], [halfW, halfH], [0, -halfH], [0, halfH], [-halfW, 0], [halfW, 0]];
+      const toward = {x: 0, z: Math.max(-108, Math.min(112, site.z))};
+      let x = site.x, z = site.z;
+      for (let step = 0; step < 60; step++) {
+        if (probes.every(([dx, dz]) => onLand(x + dx, z + dz) && !inLake(x + dx, z + dz, 2))) break;
+        const dx = toward.x - x, dz = toward.z - z, len = Math.hypot(dx, dz);
+        if (len < 1.5) break;
+        x += dx / len * 1.5;
+        z += dz / len * 1.5;
+      }
+      return {x, z, lake: false};
     }
     const marks = opts.sites.map(site => {
-      const g = el('g', {}, layer);
-      const label = el('text', {
-        class: 'stop-number',
-        fill: site.color,
-        x: site.id === 1 ? 8 : 0,
-        y: site.id === 1 ? -4 : 4
-      }, g);
+      const spot = labelSpot(site);
+      const g = el('g', {class: spot.lake ? 'stop on-lake' : 'stop'}, layer);
+      el('circle', {class: 'near-ring', r: '7'}, g);
+      const label = el('text', {class: 'stop-number', y: '2.7'}, g);
       label.textContent = String(site.id);
-      return g;
+      return {g, site, spot};
     });
-    const player = el('g', {}, layer);
-    const eightMark = el('text', {class: 'player-eight', y: '5.1'}, player);
+    const player = el('g', {class: 'player'}, layer);
+    const cone = el('path', {class: 'player-cone', d: 'M0,0L23.5,-10.6A26,26 0 0 1 23.5,10.6Z'}, player);
+    el('circle', {class: 'player-dot', r: '4.6'}, player);
+    const eightMark = el('text', {class: 'player-eight', y: '2.2'}, player);
     eightMark.textContent = '8';
+    const north = el('g', {class: 'north', transform: 'translate(15 17)'}, svg);
+    el('path', {d: 'M0,-7L3,0L0,-2L-3,0Z'}, north);
+    el('text', {y: '9'}, north).textContent = 'N';
 
-    let lastScale, lastX, lastY;
+    let lastScale, lastX, lastY, nearId = 0;
     svg.addEventListener('click', event => {
       const rect = svg.getBoundingClientRect();
       if (rect.width < 1 || rect.height < 1) return;
-      const scale = lastScale || 162 / (baseExtent * 2);
+      const scale = lastScale || FIT / (baseExtent * 2);
       const tx = lastX != null ? lastX : 90;
       const ty = lastY != null ? lastY : 90;
       const px = (event.clientX - rect.left) / rect.width * view;
@@ -721,17 +766,31 @@
       const right = Math.max(baseExtent, lx + baseExtent * .075);
       const top = Math.min(-baseExtent, lz - baseExtent * .075);
       const bottom = Math.max(baseExtent, lz + baseExtent * .075);
-      const scale = 162 / Math.max(right - left, bottom - top);
+      const scale = FIT / Math.max(right - left, bottom - top);
       const tx = 90 - (left + right) * .5 * scale;
       const ty = 90 - (top + bottom) * .5 * scale;
       if (scale !== lastScale || tx !== lastX || ty !== lastY) {
         group.setAttribute('transform', `translate(${tx} ${ty}) scale(${scale})`);
-        opts.sites.forEach((site, i) => {
-          marks[i].setAttribute('transform', `translate(${tx + site.x * scale} ${ty + site.z * scale})`);
-        });
+        for (const mark of marks) {
+          mark.g.setAttribute('transform', `translate(${(tx + mark.spot.x * scale).toFixed(2)} ${(ty + mark.spot.z * scale).toFixed(2)})`);
+        }
         lastScale = scale; lastX = tx; lastY = ty;
       }
-      player.setAttribute('transform', `translate(${tx + lx * scale} ${ty + lz * scale})`);
+      // The nearest work (when you are close to it) gets a ring and a slightly larger number.
+      let near = null, nearDist = 36;
+      for (const mark of marks) {
+        const d = Math.hypot(mark.site.x - lx, mark.site.z - lz);
+        if (d < nearDist) { nearDist = d; near = mark; }
+      }
+      const id = near ? near.site.id : 0;
+      if (id !== nearId) {
+        for (const mark of marks) mark.g.classList.toggle('is-near', mark === near);
+        nearId = id;
+      }
+      // Map x is local x and map y is local z, so the walking direction carries straight over.
+      const facing = latest.dirX || latest.dirZ ? Math.atan2(latest.dirZ, latest.dirX) * 180 / Math.PI : -90;
+      player.setAttribute('transform', `translate(${(tx + lx * scale).toFixed(2)} ${(ty + lz * scale).toFixed(2)})`);
+      cone.setAttribute('transform', `rotate(${facing.toFixed(1)})`);
     }
     paint({x: EIGHT.x, z: EIGHT.z});
     return {panel, svg, root: rootEl, pin, openBtn, paint};

@@ -16,6 +16,7 @@ const types = {
   '.ico': 'image/x-icon',
   '.json': 'application/json; charset=utf-8',
   '.webm': 'video/webm',
+  '.mp4': 'video/mp4',
   '.glb': 'model/gltf-binary',
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav'

@@ -22,6 +22,7 @@
     const T = opts.T;
     const cache = api.createCache(BUDGET);
     const loads = api.createLoader(T, cache, opts.renderer);
+    const textureLoader = new T.TextureLoader();
     const items = [];
     const raycaster = new T.Raycaster();
     const pointer = new T.Vector2();
@@ -143,9 +144,37 @@
         // Works on the water float high like the lake work (7), clear of their number label.
         foot = work.foot != null ? work.foot : afloat ? 3.05 : 0.45;
         mesh.position.y = plateHeight * 0.5 + foot;
-        mesh.rotation.y = Math.PI;
+        // No half-turn here: group.lookAt already points the plate's front (+Z) at the camera,
+        // and turning it again showed every poster and video mirrored from behind.
         if (work.media) mesh.renderOrder = 3;
         if (work.glass) mesh.add(glassPanel(work.glass, plateWidth, plateHeight));
+        if (work.overlay?.image) {
+          textureLoader.load(work.overlay.image, tex => {
+            tex.colorSpace = T.SRGBColorSpace;
+            const scale = Math.max(0.1, work.overlay.scale || 1);
+            const baseSize = (work.overlay.square ? Math.min(plateWidth, plateHeight) : plateWidth);
+            const overlay = new T.Mesh(
+              new T.PlaneGeometry(
+                baseSize * scale,
+                (work.overlay.square ? baseSize : plateHeight) * scale
+              ),
+              new T.MeshBasicMaterial({
+                map: tex,
+                transparent: true,
+                opacity: Math.max(0, Math.min(1, work.overlay.opacity ?? 1)),
+                depthWrite: false,
+                toneMapped: false,
+                side: T.DoubleSide
+              })
+            );
+            overlay.name = 'preview-overlay-' + work.id;
+            // Keep the artwork image floating above the piece on world Y, not pasted on the plate.
+            const lift = Math.max(0.2, work.overlay.lift ?? 0.8);
+            overlay.position.set(0, mesh.position.y + plateHeight * 0.5 + lift, 0);
+            overlay.renderOrder = 5;
+            group.add(overlay);
+          });
+        }
       }
       mesh.name = 'preview-hit-' + work.id;
       mesh.userData.preview = work.id;
@@ -207,7 +236,6 @@
     function openPlayer(item) {
       const video = document.createElement('video');
       video.muted = video.defaultMuted = true;
-      video.loop = true;
       video.playsInline = true;
       video.preload = 'auto';
       video.crossOrigin = 'anonymous';
@@ -218,14 +246,30 @@
       texture.generateMipmaps = false;
       texture.minFilter = T.LinearFilter;
       texture.magFilter = T.LinearFilter;
-      const state = {item, video, texture, ready: false, framed: false, wanted: false, retryAt: 0, failed: false};
+      const list = Array.isArray(item.work.media.video) ? item.work.media.video : [item.work.media.video];
+      const clips = list.filter(Boolean);
+      const state = {item, video, texture, ready: false, framed: false, wanted: false, retryAt: 0, failed: false, clips, clipIndex: 0};
       video.addEventListener('loadeddata', () => { state.ready = true; }, {once: true});
       video.addEventListener('error', () => { state.failed = true; }, {once: true});
       // Swap the plate over only once a real frame exists, never a black one.
       const onFrame = () => { state.framed = true; };
       if ('requestVideoFrameCallback' in video) video.requestVideoFrameCallback(onFrame);
       else video.addEventListener('playing', onFrame, {once: true});
-      video.src = item.work.media.video;
+      video.loop = state.clips.length <= 1;
+      if (state.clips.length > 1) {
+        video.addEventListener('ended', () => {
+          if (!player || player !== state || !state.clips.length) return;
+          state.clipIndex = (state.clipIndex + 1) % state.clips.length;
+          state.ready = false;
+          state.framed = false;
+          video.src = state.clips[state.clipIndex];
+          video.load();
+          if (state.wanted) {
+            video.play().catch(() => { state.wanted = false; state.retryAt = performance.now() + 800; });
+          }
+        });
+      }
+      video.src = state.clips[0] || '';
       video.load();
       return state;
     }
@@ -259,6 +303,11 @@
       const show = play && player.framed;
       if (show && !item.showingVideo) {
         item.showingVideo = true;
+        // Keep posters untouched; mirror only the playing video on selected works.
+        player.texture.wrapS = item.work.videoFlipX ? T.RepeatWrapping : T.ClampToEdgeWrapping;
+        player.texture.repeat.x = item.work.videoFlipX ? -1 : 1;
+        player.texture.offset.x = item.work.videoFlipX ? 1 : 0;
+        player.texture.needsUpdate = true;
         item.material.map = player.texture;
         item.material.color.set(0xffffff);
         item.material.opacity = 1;

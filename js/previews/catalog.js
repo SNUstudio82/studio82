@@ -19,9 +19,12 @@
     // 김은진 〈물방울: The Captured Moment〉: 남쪽 호수 한가운데, 물 위에 떠 있는 판.
     3: {poster: 'work-03-droplet.jpg', video: 'work-03-droplet.mp4', width: 3.6},
     // 손예서 〈Coffee Trace〉 no.11 · no.18 · no.20: 투명 배경 세 점을 한 영상으로 묶은 삼면화.
+    // 원본은 assets/손예서/ 의 1x1 영상 3개. 고치면 360px씩 x=0·396·792 에 나란히 붙여
+    // work-05-coffee-trace.webm (1152x360, VP9 알파)으로 다시 만듭니다. 디코더는 1개만 씁니다.
     // 카드가 투명이라 지형 위에서 글자가 묻히지 않게, 카드 모양 그대로 반투명 유리판(glass)을 뒤에 깝니다.
     // cards: 이미지 기준 [왼, 위, 오른, 아래] 비율(0~1), radius: 모서리 반경(월드 단위).
-    5: {poster: 'work-05-coffee-trace.png', video: 'work-05-coffee-trace.webm', aspect: 3.2, width: 9.6, foot: 0.9, labelLift: 4.4,
+    5: {poster: 'work-05-coffee-trace.png', video: 'work-05-coffee-trace.webm', aspect: 3.2, width: 10.4, foot: 0.9, labelLift: 4.4, videoFlipX: false,
+      overlay: {image: '손예서_메인이미지.svg', scale: 1.9, lift: 2.0, opacity: 0.98, square: true},
       glass: {cards: [[0.0093, 0.0297, 0.3027, 0.9688], [0.3530, 0.0297, 0.6465, 0.9688], [0.6968, 0.0297, 0.9902, 0.9688]], radius: 0.11}},
     7: {poster: 'work-07-ending-poster.png', video: 'work-07-ending.webm', aspect: 16 / 9}
     // 1: {poster: 'work-01.jpg'},
@@ -46,7 +49,7 @@
     const entry = MEDIA[mount.id] || null;
     const media = entry && (entry.poster || entry.video) ? {
       poster: url(entry.poster),
-      video: url(entry.video)
+      video: Array.isArray(entry.video) ? entry.video.map(url).filter(Boolean) : url(entry.video)
     } : null;
     const kind = sculpture ? 'model' : media ? 'media' : KINDS[(mount.id - 1) % KINDS.length];
     const plate = kind === 'image' || kind === 'clip';
@@ -57,8 +60,16 @@
       width: entry?.width || null,
       foot: entry?.foot ?? null,
       glass: entry?.glass || null,
+      videoFlipX: !!entry?.videoFlipX,
+      overlay: entry?.overlay ? {
+        image: url(entry.overlay.image),
+        scale: entry.overlay.scale ?? 1,
+        lift: entry.overlay.lift ?? 0.8,
+        opacity: entry.overlay.opacity ?? 1,
+        square: entry.overlay.square !== false
+      } : null,
       media,
-      model: sculpture ? (root.studioAssets?.['wood&steel.glb'] || './wood%26steel.glb') : null,
+      model: sculpture ? (root.studioAssets?.['wood&steel.glb'] || './assets/wood%26steel.glb') : null,
       x: mount.x,
       z: mount.z,
       y: mount.y,

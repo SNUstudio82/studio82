@@ -1907,6 +1907,7 @@ vec3 articulateSea(vec3 original){
         const camInside = 1 - T.MathUtils.smoothstep(camDist, lakeR * 0.72, lakeR + 3);
         const camDepth = 1 - T.MathUtils.smoothstep(camera.position.y, waterLevel - 0.85, waterLevel + 0.05);
         grade = camInside * camDepth * 0.82;
+        if (options.extraGrade) grade = Math.max(grade, options.extraGrade(camera));
       }
       gradeScene(scene, grade);
       if (waterUnder) waterUnder.value = grade;

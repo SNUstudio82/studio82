@@ -32,11 +32,12 @@
       const response = await fetch(src);
       if (!response.ok) throw new Error('poster ' + response.status);
       const blob = await response.blob();
-      const full = await createImageBitmap(blob);
+      // Keep straight alpha so transparent posters (e.g. work 5) get clean edges, not dark fringes.
+      const full = await createImageBitmap(blob, {premultiplyAlpha: 'none'});
       const aspect = full.width / Math.max(1, full.height);
       const w = Math.min(width, full.width);
       const h = Math.max(1, Math.round(w / aspect));
-      const bitmap = await createImageBitmap(full, {resizeWidth: w, resizeHeight: h, resizeQuality: 'high', imageOrientation: 'flipY'});
+      const bitmap = await createImageBitmap(full, {resizeWidth: w, resizeHeight: h, resizeQuality: 'high', imageOrientation: 'flipY', premultiplyAlpha: 'none'});
       full.close?.();
       return {bitmap, aspect, w, h};
     }

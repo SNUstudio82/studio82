@@ -237,7 +237,147 @@
       else face = worldNormal.z >= 0 ? 5 : 4;
       return {drop: false, face, x: worldPoint.x, y: worldPoint.y, z: worldPoint.z, nx: worldNormal.x, ny: worldNormal.y, nz: worldNormal.z};
     }
-    return {hit, project, nearest, pushOut, wrap, center, radius: size.length() * 0.5, minY: bounds.min.y};
+    const skin = makeSkin(T, model, shell, inv, min, max);
+    return {hit, project, nearest, pushOut, wrap, center, radius: size.length() * 0.5, minY: bounds.min.y, maxY: bounds.max.y, steelAt: skin.steelAt};
+  }
+
+  // What the outside of the column is made of, face by face: for each cell of each
+  // box face, how much of the outermost surface there is steel rather than timber.
+  // Built a few milliseconds at a time once the model is in, so it never costs a frame.
+  function makeSkin(T, model, shell, inv, min, max) {
+    const CELL = 0.04;
+    const span = {x: max.x - min.x, y: max.y - min.y, z: max.z - min.z};
+    // face index -> [u axis, v axis, normal axis, sign]
+    const layout = {0: ['z', 'y', 'x', -1], 1: ['z', 'y', 'x', 1], 3: ['x', 'z', 'y', 1], 4: ['x', 'y', 'z', -1], 5: ['x', 'y', 'z', 1]};
+    const grids = {};
+    for (const face in layout) {
+      const [u, v] = layout[face];
+      const w = Math.max(4, Math.ceil(span[u] / CELL)), h = Math.max(4, Math.ceil(span[v] / CELL));
+      grids[face] = {w, h, top: new Float32Array(w * h).fill(-Infinity), wood: new Float32Array(w * h), steel: new Float32Array(w * h), mix: null};
+    }
+    const meshes = [];
+    model.traverse(object => { if (object.isMesh && object !== shell && object.geometry.index) meshes.push(object); });
+    const prepared = [];
+    let ready = false;
+
+    function prepare(mesh) {
+      const matrix = inv.clone().multiply(mesh.matrixWorld);
+      const source = mesh.geometry.attributes.position;
+      const points = new Float32Array(source.count * 3);
+      const e = matrix.elements;
+      for (let i = 0; i < source.count; i++) {
+        const x = source.getX(i), y = source.getY(i), z = source.getZ(i);
+        points[i * 3] = e[0] * x + e[4] * y + e[8] * z + e[12];
+        points[i * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+        points[i * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+      }
+      const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      return {points, index: mesh.geometry.index.array, steel: (material && material.metalness > 0.5) || mesh.name === '쇠'};
+    }
+
+    const centre = {x: 0, y: 0, z: 0};
+    function visit(part, pass, from, to) {
+      const {points: p, index} = part;
+      const end = Math.min(index.length, to);
+      for (let t = from; t < end; t += 3) {
+        const a = index[t] * 3, b = index[t + 1] * 3, c = index[t + 2] * 3;
+        const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+        const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const area = Math.hypot(nx, ny, nz);
+        if (area < 1e-12) continue;
+        const ax = Math.abs(nx) / area, ay = Math.abs(ny) / area, az = Math.abs(nz) / area;
+        let face;
+        if (ax >= ay && ax >= az) face = nx > 0 ? 1 : 0;
+        else if (ay >= az) { if (ny < 0) continue; face = 3; }
+        else face = nz > 0 ? 5 : 4;
+        if (Math.max(ax, ay, az) < 0.45) continue;
+        centre.x = (p[a] + p[b] + p[c]) / 3;
+        centre.y = (p[a + 1] + p[b + 1] + p[c + 1]) / 3;
+        centre.z = (p[a + 2] + p[b + 2] + p[c + 2]) / 3;
+        const [u, v, n, sign] = layout[face];
+        const grid = grids[face];
+        const i = Math.min(grid.w - 1, Math.max(0, Math.floor((centre[u] - min[u]) / CELL)));
+        const j = Math.min(grid.h - 1, Math.max(0, Math.floor((centre[v] - min[v]) / CELL)));
+        const cell = j * grid.w + i;
+        const score = centre[n] * sign;
+        if (pass === 0) { if (score > grid.top[cell]) grid.top[cell] = score; }
+        else if (score >= grid.top[cell] - 0.06) {
+          if (part.steel) grid.steel[cell] += area; else grid.wood[cell] += area;
+        }
+      }
+    }
+
+    function settle() {
+      for (const face in grids) {
+        const grid = grids[face];
+        let mix = new Float32Array(grid.w * grid.h);
+        for (let k = 0; k < mix.length; k++) {
+          const total = grid.wood[k] + grid.steel[k];
+          mix[k] = total > 0 ? grid.steel[k] / total : -1;
+        }
+        // Fill gaps and soften single-cell noise from the neighbours.
+        for (let round = 0; round < 3; round++) {
+          const next = new Float32Array(mix.length);
+          for (let j = 0; j < grid.h; j++) for (let i = 0; i < grid.w; i++) {
+            let sum = 0, count = 0;
+            for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+              const x = i + di, y = j + dj;
+              if (x < 0 || y < 0 || x >= grid.w || y >= grid.h) continue;
+              const value = mix[y * grid.w + x];
+              if (value >= 0) { sum += value; count++; }
+            }
+            next[j * grid.w + i] = count ? sum / count : -1;
+          }
+          mix = next;
+        }
+        grid.mix = mix;
+        grid.top = grid.wood = grid.steel = null;
+      }
+      ready = true;
+    }
+
+    const steps = [];
+    // Small slices (a couple of milliseconds each) so no single idle step can cost a frame.
+    const SLICE = 3 * 6000;
+    meshes.forEach(mesh => steps.push(() => prepared.push(prepare(mesh))));
+    for (let pass = 0; pass < 2; pass++) {
+      meshes.forEach((mesh, k) => {
+        for (let from = 0; from < mesh.geometry.index.count; from += SLICE) {
+          steps.push(() => visit(prepared[k], pass, from, from + SLICE));
+        }
+      });
+    }
+    steps.push(() => { prepared.length = 0; settle(); });
+    const idle = root.requestIdleCallback ? fn => root.requestIdleCallback(fn, {timeout: 2000}) : fn => setTimeout(fn, 60);
+    function run() {
+      const step = steps.shift();
+      if (!step) return;
+      try { step(); } catch (error) { steps.length = 0; return; }
+      idle(run);
+    }
+    if (meshes.length) setTimeout(() => idle(run), 1500);
+
+    const local = new T.Vector3();
+    const normal = new T.Vector3();
+    // Steel share (0..1) of the surface under a world point, or null while still building.
+    function steelAt(px, py, pz, nx, ny, nz) {
+      if (!ready) return null;
+      local.set(px, py, pz).applyMatrix4(inv);
+      normal.set(nx, ny, nz).transformDirection(inv);
+      const ax = Math.abs(normal.x), ay = Math.abs(normal.y), az = Math.abs(normal.z);
+      let face;
+      if (ax >= ay && ax >= az) face = normal.x > 0 ? 1 : 0;
+      else if (ay >= az) face = 3;
+      else face = normal.z > 0 ? 5 : 4;
+      const grid = grids[face];
+      const [u, v] = layout[face];
+      const i = Math.min(grid.w - 1, Math.max(0, Math.floor((local[u] - min[u]) / CELL)));
+      const j = Math.min(grid.h - 1, Math.max(0, Math.floor((local[v] - min[v]) / CELL)));
+      const value = grid.mix[j * grid.w + i];
+      return value >= 0 ? value : null;
+    }
+    return {steelAt};
   }
 
 

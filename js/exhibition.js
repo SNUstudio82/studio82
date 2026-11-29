@@ -211,7 +211,9 @@
       color: {value: new T.Color(0x7eb8c6)},
       colorB: {value: new T.Color(0x9ec9cf)},
       colorC: {value: new T.Color(0xb7d4ea)},
-      amount: {value: 0}
+      amount: {value: 0},
+      centre: {value: new T.Vector2()},
+      reach: {value: 0}
     };
     const northCentre = new T.Vector2(EIGHT.x, EIGHT.z + lakes[1].z * LAND);
     const northRadius = {value: lakes[1].r * LAND};
@@ -227,10 +229,12 @@
       shader.uniforms.uPigmentB = waterMood.colorB;
       shader.uniforms.uPigmentC = waterMood.colorC;
       shader.uniforms.uMood = waterMood.amount;
+      shader.uniforms.uDyeAt = waterMood.centre;
+      shader.uniforms.uDyeReach = waterMood.reach;
       shader.uniforms.uLake = {value: northCentre};
       shader.uniforms.uLakeR = northRadius;
       shader.vertexShader = 'varying vec2 waterXZ;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nwaterXZ=(modelMatrix*vec4(position,1.)).xz;');
-      shader.fragmentShader = 'uniform float tLake; uniform float uUnder; uniform vec3 uPigment; uniform vec3 uPigmentB; uniform vec3 uPigmentC; uniform float uMood; uniform vec2 uLake; uniform float uLakeR; varying vec2 waterXZ;\n' + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      shader.fragmentShader = 'uniform float tLake; uniform float uUnder; uniform vec3 uPigment; uniform vec3 uPigmentB; uniform vec3 uPigmentC; uniform float uMood; uniform vec2 uDyeAt; uniform float uDyeReach; uniform vec2 uLake; uniform float uLakeR; varying vec2 waterXZ;\n' + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
         vec2 p=waterXZ;
         float ripple=sin(p.y*4.5+.8*sin(p.x*.7+tLake*.35)+tLake*1.2);
         float swell=sin(p.y*1.65+p.x*.68-.6*tLake+.28*sin(p.x*1.5));
@@ -240,13 +244,29 @@
         diffuseColor.rgb=mix(diffuseColor.rgb, vec3(.72,.88,.95), uUnder*.55);
         diffuseColor.a=mix(diffuseColor.a, .48, uUnder*.7);
         float lakeMask=1.-smoothstep(uLakeR*.94, uLakeR*1.06, length(waterXZ-uLake));
+        // Only the lake that holds colour pays for the ink; clear water skips it entirely.
+        if(uMood*lakeMask>0.001){
         float tide=0.5+0.5*sin(p.x*0.16+p.y*0.09-tLake*0.18);
         float tide2=0.5+0.5*sin(p.y*0.055-p.x*0.04+tLake*0.11);
         vec3 wash=mix(uPigment, uPigmentB, tide);
         wash=mix(wash, uPigmentC, tide2*0.65);
-        diffuseColor.rgb=mix(diffuseColor.rgb, wash, uMood*lakeMask*0.96);
-        float aboveSkin=uMood*lakeMask*clamp(1.-uUnder,0.,1.);
-        diffuseColor.a=mix(diffuseColor.a, 0.7, aboveSkin*0.88);`);
+        // Ink spreading from the meeting: a wavering front, denser near where it was dropped.
+        vec2 fromDrop=waterXZ-uDyeAt;
+        float dropDist=length(fromDrop);
+        float wobble=sin(fromDrop.x*.55+fromDrop.y*.38+tLake*.23)*.5+sin(fromDrop.y*.61-fromDrop.x*.29-tLake*.31)*.5;
+        float reach=max(uDyeReach,.001)*(1.+.12*wobble);
+        float spread=1.-smoothstep(reach*.55,reach,dropDist);
+        float core=1.-smoothstep(0.,reach*.6,dropDist);
+        wash=mix(wash, uPigment, core*.35);
+        // Looking straight down the water stays clear; at grazing angles the colour gathers.
+        vec3 waterUp=normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz);
+        float graze=pow(1.-abs(dot(normalize(vViewPosition),waterUp)),1.6);
+        float dyeAmount=uMood*lakeMask*spread;
+        diffuseColor.rgb=mix(diffuseColor.rgb, wash, dyeAmount*mix(.62,.95,graze));
+        diffuseColor.rgb=mix(diffuseColor.rgb, vec3(.95,.98,1.), light*dyeAmount*.35);
+        float aboveSkin=dyeAmount*clamp(1.-uUnder,0.,1.);
+        diffuseColor.a=mix(diffuseColor.a, mix(.5,.8,graze), aboveSkin*.88);
+        }`);
     };
     const waters = lakes.map(lake => {
       const v = [0, waterLevel, lake.z * LAND], idx = [];
@@ -345,7 +365,8 @@
           const afloat = Math.hypot(lx, lz - lake.z) < 4;
           const x = lx * LAND + (id === 11 ? 8.4 : afloat ? 0 : 2.4);
           const z = lz * LAND + (id === 11 ? -0.4 : afloat ? 0 : 0.1);
-          label.position.set(x, stood(lx, lz) + (id === 11 ? 1.9 : afloat ? 2.15 : 2.45), z);
+          const lift = root.StudioPreview?.MEDIA?.[id]?.labelLift;
+          label.position.set(x, stood(lx, lz) + (lift != null ? lift : id === 11 ? 1.9 : afloat ? 2.15 : 2.45), z);
           group.add(label);
         });
       });

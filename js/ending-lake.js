@@ -753,6 +753,73 @@ vec3 articulateSea(vec3 original){
       return (index * 7) % PALETTES.length;
     }
 
+    // OKLab keeps blends between hues clear instead of passing through grey.
+    // T.Color stores linear sRGB, which is what OKLab is defined from.
+    function toLab(color, out) {
+      const l = Math.cbrt(0.4122214708 * color.r + 0.5363325363 * color.g + 0.0514459929 * color.b);
+      const m = Math.cbrt(0.2119034982 * color.r + 0.6806995451 * color.g + 0.1073969566 * color.b);
+      const s = Math.cbrt(0.0883024619 * color.r + 0.2817188376 * color.g + 0.6299787005 * color.b);
+      out.x = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+      out.y = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+      out.z = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+      return out;
+    }
+    function fromLab(lab, color) {
+      const l = (lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z) ** 3;
+      const m = (lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z) ** 3;
+      const s = (lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z) ** 3;
+      color.r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+      color.g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+      color.b = -0.0041960863 * l - 0.7034186147 * m + 1.7076127010 * s;
+      return color;
+    }
+    const labA = new T.Vector3();
+    const labB = new T.Vector3();
+    function lerpLab(color, target, t) {
+      toLab(color, labA);
+      toLab(target, labB);
+      return fromLab(labA.lerp(labB, t), color);
+    }
+    const toneColour = new T.Color();
+    const toneEdge = new T.Color();
+    const toneCache = new Map();
+    function inGamut(color) {
+      return color.r >= -0.001 && color.g >= -0.001 && color.b >= -0.001 && color.r <= 1.001 && color.g <= 1.001 && color.b <= 1.001;
+    }
+    // Ink tones: deeper lines lose a little lightness, gain chroma and lean cool,
+    // rather than sinking toward mud. Highlights lift and soften.
+    function tone(hex, mixHex, mix, amount, lift) {
+      const key = hex + mixHex + mix + '|' + amount + '|' + lift;
+      const cached = toneCache.get(key);
+      if (cached) return cached;
+      toLab(toneColour.set(hex), labA);
+      if (mixHex && mix > 0) labA.lerp(toLab(toneEdge.set(mixHex), labB), mix);
+      let L = labA.x, C = Math.hypot(labA.y, labA.z), h = Math.atan2(labA.z, labA.y);
+      if (lift) {
+        L = Math.min(0.97, L + (0.97 - L) * lift);
+        C *= 1 - lift * 0.45;
+      } else {
+        L -= (L - 0.52) * amount;
+        C += (0.18 - C) * amount * 0.75;
+        const cool = 4.71;
+        const turn = Math.atan2(Math.sin(cool - h), Math.cos(cool - h));
+        h += Math.sign(turn) * Math.min(Math.abs(turn), 0.24 * amount);
+      }
+      for (let step = 0; step < 8; step++) {
+        labB.set(L, Math.cos(h) * C, Math.sin(h) * C);
+        fromLab(labB, toneColour);
+        if (inGamut(toneColour)) break;
+        C *= 0.85;
+      }
+      toneColour.r = Math.min(1, Math.max(0, toneColour.r));
+      toneColour.g = Math.min(1, Math.max(0, toneColour.g));
+      toneColour.b = Math.min(1, Math.max(0, toneColour.b));
+      const css = '#' + toneColour.getHexString();
+      if (toneCache.size > 2048) toneCache.clear();
+      toneCache.set(key, css);
+      return css;
+    }
+
     function resample(points) {
       const lengths = points.map((p, i) => {
         const q = points[(i + 1) % points.length];
@@ -897,8 +964,24 @@ vec3 articulateSea(vec3 original){
       const texture = new T.CanvasTexture(canvas);
       texture.colorSpace = T.SRGBColorSpace;
       texture.generateMipmaps = false;
+      texture.minFilter = T.LinearFilter;
+      texture.magFilter = T.LinearFilter;
       return {ctx, texture, palette: PALETTES[paletteIndexFor(index)], field: null, drawn: -1, prev: null, drops: 0, seeded: 0, root: null, path: [], habits: []};
     }
+
+    // One soft radial falloff shared by every fish's afterglow halo.
+    const haloCanvas = document.createElement('canvas');
+    haloCanvas.width = haloCanvas.height = 64;
+    const haloCtx = haloCanvas.getContext('2d');
+    const haloFall = haloCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    haloFall.addColorStop(0, 'rgba(255,255,255,0.9)');
+    haloFall.addColorStop(0.35, 'rgba(255,255,255,0.38)');
+    haloFall.addColorStop(0.7, 'rgba(255,255,255,0.08)');
+    haloFall.addColorStop(1, 'rgba(255,255,255,0)');
+    haloCtx.fillStyle = haloFall;
+    haloCtx.fillRect(0, 0, 64, 64);
+    const haloTexture = new T.CanvasTexture(haloCanvas);
+    haloTexture.colorSpace = T.SRGBColorSpace;
 
     const blankCanvas = document.createElement('canvas');
     blankCanvas.width = blankCanvas.height = 2;
@@ -990,19 +1073,86 @@ vec3 articulateSea(vec3 original){
       return [curve];
     }
 
-    function deepenInk(color, amount) {
-      const tone = {h: 0, s: 0, l: 0};
-      color.getHSL(tone);
-      color.setHSL(
-        tone.h,
-        Math.min(0.84, tone.s + (0.76 - tone.s) * amount),
-        Math.max(0.3, tone.l - (tone.l - 0.4) * amount)
-      );
-      return color;
+    // Colours for a region are fixed once it is dropped, so they are worked out once.
+    function regionLook(ink, region) {
+      if (region.look) return region.look;
+      const stops = region.stops && region.stops.length > 1 ? region.stops : [region.paint, region.mate || ink.palette[1], ink.palette[Math.min(2, ink.palette.length - 1)]];
+      const n = stops.length;
+      region.look = {
+        fill: tone(stops[0], stops[2] || stops[n - 1], 0.45, 0.28, 0),
+        lines: stops.map((stop, i) => tone(stop, stops[(i + 2) % n], 0.5, 0.62, 0)),
+        glints: stops.map((stop, i) => tone(stop, stops[(i + 1) % n], 0.3, 0, 0.55))
+      };
+      return region.look;
+    }
+
+    const OUTLINE_CHUNK = 12;
+    function outlineChunks(points, regionIndex, slim) {
+      const count = points.length;
+      const voice = 0.5 + 0.5 * Math.sin(regionIndex * 2.15 + 0.6);
+      const chunks = [];
+      for (let start = 0; start < count; start += OUTLINE_CHUNK) {
+        const end = Math.min(count, start + OUTLINE_CHUNK);
+        const along = (start + end) * 0.5 / count;
+        const swell = 0.5 + 0.5 * Math.sin(along * Math.PI * 1.65 + regionIndex * 0.9);
+        const flutter = 0.5 + 0.5 * Math.sin(along * Math.PI * 5.4 + regionIndex * 1.7);
+        const breadth = swell * 0.7 + flutter * 0.3;
+        const path = new Path2D();
+        const a = points[start], b = points[(start + 1) % count];
+        path.moveTo((a.x + b.x) / 2, (a.y + b.y) / 2);
+        for (let i = start; i < end; i++) {
+          const q = points[(i + 1) % count], r = points[(i + 2) % count];
+          path.quadraticCurveTo(q.x, q.y, (q.x + r.x) / 2, (q.y + r.y) / 2);
+        }
+        chunks.push({path, width: (0.8 + voice * 1.5 + breadth * (2.1 + voice * 6.8)) * slim});
+      }
+      return chunks;
+    }
+
+    // Habit curves never change once made, so their paths and colours are cached.
+    function habitStrokes(habit, slim) {
+      if (habit.strokes) return habit.strokes;
+      const strokes = [];
+      const voice = 0.5 + 0.5 * Math.sin(habit.curves.length * 1.8);
+      for (const curve of habit.curves) {
+        for (let start = 1; start < curve.length; start += 7) {
+          const end = Math.min(curve.length, start + 8);
+          const mid = (start + end) * 0.5;
+          const swell = 0.5 + 0.5 * Math.sin(mid * 0.48 + habit.curves.length);
+          const path = new Path2D();
+          path.moveTo(curve[start - 1].x * 256, curve[start - 1].y * 256);
+          for (let i = start; i < end; i++) path.lineTo(curve[i].x * 256, curve[i].y * 256);
+          strokes.push({
+            path,
+            colour: tone(habit.color, habit.edge, habit.edge ? Math.round(swell * 7) / 10 : 0, 0.62, 0),
+            width: (0.9 + voice * 1.2 + swell * (1.8 + voice * 5.4)) * slim
+          });
+        }
+      }
+      habit.strokes = strokes;
+      return strokes;
+    }
+
+    // A soft colour flow across the region: one linear gradient per region keeps the
+    // outline's colours blending smoothly, and is cheap to raster.
+    function flowStyle(ctx, points, colours, turn) {
+      let lowX = Infinity, lowY = Infinity, highX = -Infinity, highY = -Infinity;
+      for (const p of points) {
+        if (p.x < lowX) lowX = p.x; if (p.x > highX) highX = p.x;
+        if (p.y < lowY) lowY = p.y; if (p.y > highY) highY = p.y;
+      }
+      const cx = (lowX + highX) / 2, cy = (lowY + highY) / 2;
+      const half = Math.max(8, highX - lowX, highY - lowY) * 0.55;
+      const dx = Math.cos(turn) * half, dy = Math.sin(turn) * half;
+      const gradient = ctx.createLinearGradient(cx - dx, cy - dy, cx + dx, cy + dy);
+      const n = colours.length;
+      for (let i = 0; i < n; i++) gradient.addColorStop(i / (n - 1), colours[i]);
+      return gradient;
     }
 
     function drawInk(ink) {
-      const slim = ink.kind === 'whale' ? 0.28 : 1;
+      // The whale's pattern is stretched along its long body, so its lines start finer.
+      const slim = ink.kind === 'whale' ? 0.55 : 1;
       const ctx = ink.ctx;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalCompositeOperation = 'source-over';
@@ -1015,12 +1165,11 @@ vec3 articulateSea(vec3 original){
       ctx.clip();
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
+      const fillAlpha = ink.kind === 'whale' ? 0.24 : 0.42;
       ink.field.regions.forEach((region, regionIndex) => {
         const points = region.points;
         if (points.length < 3) return;
-        const stops = region.stops && region.stops.length > 1 ? region.stops : [region.paint, region.mate || ink.palette[1], ink.palette[Math.min(2, ink.palette.length - 1)]];
-        const from = stops[0];
-        const toward = stops[2] || stops[stops.length - 1];
+        const look = regionLook(ink, region);
         trace(ctx, points);
         if (region.clear) {
           ctx.globalCompositeOperation = 'destination-out';
@@ -1029,59 +1178,38 @@ vec3 articulateSea(vec3 original){
           ctx.fill();
           ctx.globalCompositeOperation = 'source-over';
         } else {
-          wakeColour.set(from);
-          if (toward) wakeColour.lerp(wakeEdge.set(toward), 0.45);
-          deepenInk(wakeColour, 0.28);
-          ctx.globalCompositeOperation = 'source-over';
-          ctx.globalAlpha = ink.kind === 'whale' ? 0.24 : 0.42;
-          ctx.fillStyle = '#' + wakeColour.getHexString();
+          ctx.globalAlpha = fillAlpha;
+          ctx.fillStyle = look.fill;
           ctx.fill();
         }
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        const count = points.length;
-        const voice = 0.5 + 0.5 * Math.sin(regionIndex * 2.15 + 0.6);
-        for (let i = 0; i < count; i++) {
-          const p = points[i], q = points[(i + 1) % count], r = points[(i + 2) % count];
-          const along = i / count;
-          const swell = 0.5 + 0.5 * Math.sin(along * Math.PI * 1.65 + regionIndex * 0.9);
-          const flutter = 0.5 + 0.5 * Math.sin(along * Math.PI * 5.4 + regionIndex * 1.7);
-          const breadth = swell * 0.7 + flutter * 0.3;
-          const fromStop = stops[i % stops.length];
-          const towardStop = stops[(i + 2) % stops.length];
-          wakeColour.set(fromStop);
-          wakeColour.lerp(wakeEdge.set(towardStop), 0.28 + swell * 0.55);
-          deepenInk(wakeColour, 0.62);
-          ctx.beginPath();
-          ctx.moveTo((p.x + q.x) / 2, (p.y + q.y) / 2);
-          ctx.quadraticCurveTo(q.x, q.y, (q.x + r.x) / 2, (q.y + r.y) / 2);
-          ctx.strokeStyle = '#' + wakeColour.getHexString();
-          ctx.globalAlpha = 1;
-          ctx.lineWidth = (0.8 + voice * 1.5 + breadth * (2.1 + voice * 6.8)) * slim;
-          ctx.stroke();
+        // The outline flows through the harmony; a soft bleed sits under the line itself.
+        const chunks = outlineChunks(points, regionIndex, slim);
+        const turn = regionIndex * 0.9 + (region.clear ? 1.3 : 0);
+        let widest = 0;
+        for (const chunk of chunks) widest += chunk.width;
+        trace(ctx, points);
+        ctx.strokeStyle = flowStyle(ctx, points, look.lines, turn);
+        ctx.globalAlpha = 0.22;
+        ctx.lineWidth = widest / chunks.length * 1.7;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        for (const chunk of chunks) {
+          ctx.lineWidth = chunk.width;
+          ctx.stroke(chunk.path);
         }
+        // A thin pearly glint riding on the line.
+        trace(ctx, points);
+        ctx.strokeStyle = flowStyle(ctx, points, look.glints, turn + 0.7);
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = (0.6 + 0.5 * (0.5 + 0.5 * Math.sin(regionIndex * 2.15 + 0.6))) * slim;
+        ctx.stroke();
       });
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
+      ctx.globalAlpha = 1;
       for (const habit of ink.habits) {
-        for (const curve of habit.curves) {
-          for (let i = 1; i < curve.length; i++) {
-            const a = curve[i - 1], b = curve[i];
-            const swell = 0.5 + 0.5 * Math.sin(i * 0.48 + habit.curves.length);
-            const voice = 0.5 + 0.5 * Math.sin(habit.curves.length * 1.8);
-            wakeColour.set(habit.color);
-            if (habit.edge) wakeColour.lerp(wakeEdge.set(habit.edge), swell * 0.7);
-            deepenInk(wakeColour, 0.62);
-            ctx.beginPath();
-            ctx.moveTo(a.x * 256, a.y * 256);
-            ctx.lineTo(b.x * 256, b.y * 256);
-            ctx.strokeStyle = '#' + wakeColour.getHexString();
-            ctx.globalAlpha = 1;
-            ctx.lineWidth = (0.9 + voice * 1.2 + swell * (1.8 + voice * 5.4)) * slim;
-            ctx.stroke();
-          }
+        for (const stroke of habitStrokes(habit, slim)) {
+          ctx.strokeStyle = stroke.colour;
+          ctx.lineWidth = stroke.width;
+          ctx.stroke(stroke.path);
         }
       }
       ctx.restore();
@@ -1089,13 +1217,15 @@ vec3 articulateSea(vec3 original){
       ink.texture.needsUpdate = true;
     }
 
-    function shade(template, kind, phase, tint, fin, patternSlot, swimSpan) {
+    function shade(template, kind, phase, tint, fin, patternSlot, swimSpan, glowSlot) {
       const material = template.clone();
       tintColor.set(tint);
       material.color.copy(pearl);
       material.emissive.set(0xfff8f2);
       material.emissiveMap = null;
       material.userData.restColor = material.color.clone();
+      // Dye colours arrive already blended through OKLab on the CPU, so the shader only
+      // has to mix them in linear RGB — cheap even when a fish fills the screen.
       material.userData.bodyDye = {value: material.color.clone()};
       material.userData.bodyDyeB = {value: material.color.clone()};
       material.userData.bodyDyeC = {value: material.color.clone()};
@@ -1121,12 +1251,20 @@ vec3 articulateSea(vec3 original){
         shader.uniforms.bodyDyeC = material.userData.bodyDyeC;
         shader.uniforms.bodyDyeD = material.userData.bodyDyeD;
         shader.uniforms.bodyDyed = material.userData.bodyDyed;
+        shader.uniforms.afterGlow = glowSlot ? glowSlot.amount : {value: 0};
+        shader.uniforms.glowTint = glowSlot ? glowSlot.tint : {value: new T.Color(1, 1, 1)};
         shader.uniforms.dyeFlip = {value: kind === 'whale' ? -1 : 1};
         shader.vertexShader = 'uniform float swimTime; uniform float swimPhase; uniform float swimSpan;\nvarying vec3 vPearlLocal; varying vec3 vPearlN; varying vec3 vPearlView; varying vec3 vPearlNView;\n' + swim.head + '\n' + shader.vertexShader;
         shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvPearlLocal=position;\nvPearlN=normal;\n' + swim.body);
         shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvPearlView=normalize(mvPosition.xyz);\nvPearlNView=normalize(normalMatrix*vPearlN);');
-        shader.fragmentShader = 'varying vec3 vPearlLocal; varying vec3 vPearlN; varying vec3 vPearlView; varying vec3 vPearlNView; uniform sampler2D patternMap; uniform vec3 bodyDye; uniform vec3 bodyDyeB; uniform vec3 bodyDyeC; uniform vec3 bodyDyeD; uniform float bodyDyed; uniform float dyeFlip; uniform float swimTime; uniform float swimPhase;\nvec4 pearlPigment = vec4(0.0); vec3 pearlDyed = vec3(1.0);\n' + shader.fragmentShader;
-        shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        // Fish and the whale are seen from the side (y is up, z is across), so one side-on
+        // projection wraps them without seams and reads the texture once. The whale's body is
+        // only a third as tall, so the pattern is stretched to its height and runs along it.
+        const sideScale = kind === 'whale' ? 'vec2(0.9, 2.2)' : 'vec2(0.82, 1.0)';
+        const sampling = kind === 'fish' || kind === 'whale' ? `
+          vec3 pearlPos = vPearlLocal;
+          pearlPos.x *= dyeFlip;
+          pearlPigment = texture2D(patternMap, clamp(pearlPos.xy * ${sideScale} + 0.5, vec2(0.02), vec2(0.98)));` : `
           vec3 bw = abs(normalize(vPearlN));
           bw *= bw;
           bw /= max(0.001, bw.x + bw.y + bw.z);
@@ -1138,7 +1276,10 @@ vec3 articulateSea(vec3 original){
           vec2 flankUv = dyeFlip < 0.0 ? vec2(pearlPos.y, bodyAlong) : pearlPos.xy;
           pearlPigment = texture2D(patternMap, clamp(noseUv * vec2(0.82, 0.95) + 0.5, vec2(0.02), vec2(0.98))) * bw.x;
           pearlPigment += texture2D(patternMap, clamp(backUv * vec2(0.82, 0.9) + 0.5, vec2(0.02), vec2(0.98))) * bw.y;
-          pearlPigment += texture2D(patternMap, clamp(flankUv * vec2(0.82, 1.0) + 0.5, vec2(0.02), vec2(0.98))) * bw.z;
+          pearlPigment += texture2D(patternMap, clamp(flankUv * vec2(0.82, 1.0) + 0.5, vec2(0.02), vec2(0.98))) * bw.z;`;
+        shader.fragmentShader = 'varying vec3 vPearlLocal; varying vec3 vPearlN; varying vec3 vPearlView; varying vec3 vPearlNView; uniform sampler2D patternMap; uniform vec3 bodyDye; uniform vec3 bodyDyeB; uniform vec3 bodyDyeC; uniform vec3 bodyDyeD; uniform float bodyDyed; uniform float dyeFlip; uniform float swimTime; uniform float swimPhase; uniform float afterGlow; uniform vec3 glowTint;\nvec4 pearlPigment = vec4(0.0); vec3 pearlDyed = vec3(1.0);\n' + shader.fragmentShader;
+        shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+          ${sampling}
           float ink = clamp(pearlPigment.a, 0.0, 1.0);
           float along = smoothstep(0.08, 0.92, clamp(pearlPos.x * 0.85 + 0.5, 0.0, 1.0));
           float across = clamp(vPearlLocal.y * 1.05 + 0.5, 0.0, 1.0);
@@ -1155,14 +1296,29 @@ vec3 articulateSea(vec3 original){
           diffuseColor.a = mix(diffuseColor.a, 0.94, depth);
           if (!gl_FrontFacing) diffuseColor.a *= mix(1.0, 0.05, bodyDyed);`);
         shader.fragmentShader = shader.fragmentShader.replace('#include <emissive_fragment>', `#include <emissive_fragment>
-          float rim = pow(1.0 - clamp(abs(dot(normalize(vPearlNView), normalize(vPearlView))), 0.0, 1.0), 2.6);
+          float facing = clamp(abs(dot(normalize(vPearlNView), normalize(vPearlView))), 0.0, 1.0);
+          float rim = pow(1.0 - facing, 2.6);
           float pulse = 0.5 + 0.5 * sin(swimTime * 0.65 + swimPhase);
           vec3 breath = mix(vec3(1.0, 0.98, 0.96), pearlDyed, bodyDyed);
           totalEmissiveRadiance += breath * (0.08 + rim * 0.16 + pulse * 0.03);
+          // Nacre: a faint rainbow that slides with the viewing angle; once dyed it slides
+          // within the fish's own harmony instead.
+          float slip = (1.0 - facing) * 0.9 + swimPhase * 0.07 + swimTime * 0.015;
+          vec3 nacre = mix(vec3(1.0), 0.5 + 0.5 * cos(6.2832 * (slip + vec3(0.0, 0.33, 0.67))), 0.4);
+          vec3 sheen = mix(mix(bodyDyeB, bodyDyeC, 0.5 + 0.5 * sin(slip * 6.2832)), vec3(1.0), 0.25);
+          totalEmissiveRadiance += mix(nacre, sheen, bodyDyed) * rim * 0.14;
+          // Afterglow: once a fish has met someone it keeps a soft, slowly breathing light in
+          // its own colour — strongest at the silhouette, and its pattern glows with it.
+          float glowBreath = 0.7 + 0.3 * sin(swimTime * 1.05 + swimPhase * 1.7);
+          totalEmissiveRadiance += mix(pearlDyed, glowTint, 0.6) * afterGlow * glowBreath * (0.32 + rim * 0.95);
+          totalEmissiveRadiance += pearlPigment.rgb * clamp(pearlPigment.a, 0.0, 1.0) * afterGlow * glowBreath * 0.45;
+          ${fin ? `vec3 pearlUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+          float backlit = smoothstep(0.05, 0.85, dot(normalize(vPearlView), pearlUp));
+          totalEmissiveRadiance += breath * backlit * (0.18 + 0.22 * (1.0 - facing));` : ''}
           vec3 inkGlow = pearlPigment.rgb;
-          totalEmissiveRadiance += inkGlow * clamp(pearlPigment.a, 0.0, 1.0) * bodyDyed * 1.05;`);
+          totalEmissiveRadiance += inkGlow * clamp(pearlPigment.a, 0.0, 1.0) * bodyDyed * (0.55 + rim * 0.3);`);
       };
-      material.customProgramCacheKey = () => 'ending-spine-v22-' + kind + (fin ? '-fin' : '');
+      material.customProgramCacheKey = () => 'ending-spine-v25-' + kind + (fin ? '-fin' : '');
       return material;
     }
 
@@ -1235,12 +1391,13 @@ vec3 articulateSea(vec3 original){
       const tint = TINT[name] || 0xe7eef0;
       const phase = index * 1.17;
       const patternSlot = {value: blankTexture};
+      const glowSlot = {amount: {value: 0}, tint: {value: new T.Color(1, 1, 1)}};
       const materials = [];
       const visual = new T.Group();
       geos.forEach(geometry => {
-        const body = shade(bodyTemplate, kind, phase, tint, false, patternSlot, geometry.userData.swimSpan);
+        const body = shade(bodyTemplate, kind, phase, tint, false, patternSlot, geometry.userData.swimSpan, glowSlot);
         const pieces = [body];
-        if (geometry.userData.fins) pieces.push(shade(finTemplate, kind, phase, tint, true, patternSlot, geometry.userData.swimSpan));
+        if (geometry.userData.fins) pieces.push(shade(finTemplate, kind, phase, tint, true, patternSlot, geometry.userData.swimSpan, glowSlot));
         materials.push(...pieces);
         const mesh = new T.Mesh(geometry, pieces.length > 1 ? pieces : body);
         mesh.frustumCulled = true;
@@ -1252,6 +1409,15 @@ vec3 articulateSea(vec3 original){
       visual.scale.setScalar(kind === 'jelly' ? size * 1.15 : size);
       const rootFish = new T.Group();
       rootFish.add(visual);
+      const halo = new T.Sprite(new T.SpriteMaterial({
+        map: haloTexture, color: 0xffffff, transparent: true, opacity: 0,
+        depthWrite: false, blending: T.AdditiveBlending, fog: false, toneMapped: false
+      }));
+      const haloSize = (kind === 'jelly' ? size * 1.15 : size) * (kind === 'whale' ? 1.5 : 2.1);
+      halo.scale.set(haloSize, haloSize * (kind === 'jelly' ? 1 : 0.72), 1);
+      halo.renderOrder = 4;
+      halo.visible = false;
+      rootFish.add(halo);
       rootFish.visible = false;
       const gid = Math.floor(index / 3);
       let school = schoolGroups[gid];
@@ -1271,11 +1437,12 @@ vec3 articulateSea(vec3 original){
       rootFish.position.copy(school.center);
       group.add(rootFish);
       fishes.push({
-        species: name, kind, phase, index, materials, patternSlot, ink: null, object: rootFish, school,
+        species: name, kind, phase, index, materials, patternSlot, glowSlot, halo, glow: 0, met: false, ink: null, object: rootFish, school,
         position: rootFish.position, velocity: new T.Vector3(),
         offset: new T.Vector3(Math.cos(slotAngle) * 1.45, (slot - 1) * 0.22, Math.sin(slotAngle) * 1.05),
         state: 'school', cooldown: 0, meet: 0, placed: false, dyed: 0,
         dye: pearl.clone(), dyeB: pearl.clone(), dyeC: pearl.clone(), dyeD: pearl.clone(),
+        dirty: true, lastFade: -1, lastDyed: -1, lastNear: false,
         bubbleFrom: rootFish.position.clone(),
         bulk: kind === 'jelly' ? size * 1.15 : size,
         pen: {x: 128, y: 128}, penWorld: new T.Vector3(), penReady: false
@@ -1687,6 +1854,21 @@ vec3 articulateSea(vec3 original){
       }
     }
 
+    // The lake takes on the fish's colours like a drop of ink: it spreads out from the
+    // meeting as the colour deepens, and changes hue through OKLab rather than grey.
+    function blendWater(dt) {
+      const take = 1 - Math.exp(-dt * 1.6);
+      lerpLab(waterMood.color.value, moodTarget, take);
+      lerpLab(waterMood.colorB.value, moodTargetB, take);
+      lerpLab(waterMood.colorC.value, moodTargetC, take);
+      if (waterMood.reach) {
+        const amount = waterMood.amount.value;
+        const target = amount > 0.002 ? 2.2 + lakeR * 1.6 * Math.sqrt(amount) : 0;
+        const rate = target > waterMood.reach.value ? 0.9 : 0.25;
+        waterMood.reach.value += (target - waterMood.reach.value) * (1 - Math.exp(-dt * rate));
+      }
+    }
+
     function update(time, worldX, worldZ, bodyY, camera) {
       const dt = lastTime < 0 ? 0 : Math.min(0.05, Math.max(0, time - lastTime));
       lastTime = time;
@@ -1750,9 +1932,7 @@ vec3 articulateSea(vec3 original){
         for (const fish of fishes) fish.object.visible = false;
         const shore = dist < lakeR + 10;
         waterMood.amount.value = Math.max(0, waterMood.amount.value - dt * (shore ? 0.015 : 0.09));
-        waterMood.color.value.lerp(moodTarget, 1 - Math.exp(-dt * 1.6));
-        waterMood.colorB.value.lerp(moodTargetB, 1 - Math.exp(-dt * 1.6));
-        waterMood.colorC.value.lerp(moodTargetC, 1 - Math.exp(-dt * 1.6));
+        blendWater(dt);
         drawWake(time);
         stepBubbles(dt);
         stepSplashes(dt);
@@ -1802,10 +1982,21 @@ vec3 articulateSea(vec3 original){
           dyeColourB.set(wash[1]);
           dyeColourD.set(wash[2]);
           dyeColourC.set(wash[4] || wash[wash.length - 1]);
-          fish.dye.lerp(dyeColour, 1 - Math.exp(-dt * 1.4));
-          fish.dyeB.lerp(dyeColourB, 1 - Math.exp(-dt * 1.4));
-          fish.dyeC.lerp(dyeColourC, 1 - Math.exp(-dt * 1.4));
-          fish.dyeD.lerp(dyeColourD, 1 - Math.exp(-dt * 1.4));
+          const take = 1 - Math.exp(-dt * 1.4);
+          lerpLab(fish.dye, dyeColour, take);
+          lerpLab(fish.dyeB, dyeColourB, take);
+          lerpLab(fish.dyeC, dyeColourC, take);
+          lerpLab(fish.dyeD, dyeColourD, take);
+          fish.dirty = true;
+          if (waterMood.centre) {
+            const drop = waterMood.centre.value;
+            if (!waterMood.reach || waterMood.reach.value < 0.6) drop.set(worldX, worldZ);
+            else {
+              const drift = 1 - Math.exp(-dt * 0.35);
+              drop.x += (worldX - drop.x) * drift;
+              drop.y += (worldZ - drop.y) * drift;
+            }
+          }
           const meetT = Math.min(1, fish.meet / MEET_SECONDS);
           fish.dyed = Math.max(fish.dyed, meetT * meetT * (3 - 2 * meetT));
           const q = fish.object.quaternion;
@@ -1876,17 +2067,48 @@ vec3 articulateSea(vec3 original){
         }
         if (fish.state === 'return' && length < 1.1) fish.state = 'school';
         const fade = T.MathUtils.smoothstep(reveal, 0.02, 0.8);
-        for (const material of fish.materials) {
-          material.opacity = fade * (material.userData.baseOpacity + fish.dyed * 0.26);
-          material.color.copy(material.userData.restColor).lerp(fish.dye, fish.dyed);
-          material.emissive.copy(material.userData.restColor).lerp(fish.dye, fish.dyed);
-          material.userData.bodyDye.value.copy(fish.dye);
-          material.userData.bodyDyeB.value.copy(fish.dyeB);
-          material.userData.bodyDyeC.value.copy(fish.dyeC);
-          material.userData.bodyDyeD.value.copy(fish.dyeD);
-          material.userData.bodyDyed.value = fish.dyed;
-          material.emissiveIntensity = 0.16 + fish.dyed * 0.22 + (fish.state === 'near' ? 0.05 : 0);
-          material.envMapIntensity = 0.1 * (1 - fish.dyed * 0.45);
+        // Most fish sit unchanged in their school; only touch their materials when something moved.
+        const near = fish.state === 'near';
+        if (fish.dirty || fish.lastFade !== fade || fish.lastDyed !== fish.dyed || fish.lastNear !== near) {
+          const dyeChanged = fish.dirty || fish.lastDyed !== fish.dyed;
+          for (const material of fish.materials) {
+            material.opacity = fade * (material.userData.baseOpacity + fish.dyed * 0.26);
+            material.emissiveIntensity = 0.16 + fish.dyed * 0.22 + (near ? 0.05 : 0);
+            if (!dyeChanged) continue;
+            material.color.copy(material.userData.restColor).lerp(fish.dye, fish.dyed);
+            material.emissive.copy(material.userData.restColor).lerp(fish.dye, fish.dyed);
+            material.userData.bodyDye.value.copy(fish.dye);
+            material.userData.bodyDyeB.value.copy(fish.dyeB);
+            material.userData.bodyDyeC.value.copy(fish.dyeC);
+            material.userData.bodyDyeD.value.copy(fish.dyeD);
+            material.userData.bodyDyed.value = fish.dyed;
+            material.envMapIntensity = 0.1 * (1 - fish.dyed * 0.45);
+          }
+          fish.dirty = false;
+          fish.lastFade = fade;
+          fish.lastDyed = fish.dyed;
+          fish.lastNear = near;
+        }
+        // Afterglow: any real meeting lights the fish. It kindles while you are together and
+        // blooms to its full level, in a clear version of its own colour, once it swims off.
+        if (!fish.met && fish.meet > 1.5) {
+          fish.met = true;
+          const wash = fish.ink ? fish.ink.palette : PALETTES[paletteIndexFor(fish.index)];
+          fish.glowSlot.tint.value.set(tone(wash[0], wash[2], 0.35, 0.3, 0));
+          fish.halo.material.color.copy(fish.glowSlot.tint.value);
+        }
+        if (fish.met) {
+          const together = meeting && fish.state !== 'return';
+          const glowTarget = together ? 0.5 : 0.8 + 0.2 * fish.dyed;
+          fish.glow += (glowTarget - fish.glow) * (1 - Math.exp(-dt * 0.9));
+          const lit = fish.glow * fade;
+          fish.glowSlot.amount.value = lit;
+          // The halo stays off while the fish circles right at the camera, where a big
+          // additive sprite would only wash out the view (and cost a full-screen blend).
+          fish.halo.visible = !together && lit > 0.01;
+          if (fish.halo.visible) {
+            fish.halo.material.opacity = lit * 0.55 * (0.7 + 0.3 * Math.sin(time * 1.05 + fish.phase * 1.7));
+          }
         }
         fish.object.visible = fade > 0.03;
         if (fish === visitor && fish.object.visible && fish.position.y < waterLevel - 0.12 && fish.bubbleFrom.y < waterLevel - 0.05) {
@@ -1902,9 +2124,7 @@ vec3 articulateSea(vec3 original){
         const depth = visitor ? visitor.dyed : waterMood.amount.value;
         waterMood.amount.value += (depth - waterMood.amount.value) * (1 - Math.exp(-dt * 1.45));
       } else waterMood.amount.value = Math.max(0, waterMood.amount.value - dt * 0.06);
-      waterMood.color.value.lerp(moodTarget, 1 - Math.exp(-dt * 1.6));
-      waterMood.colorB.value.lerp(moodTargetB, 1 - Math.exp(-dt * 1.6));
-      waterMood.colorC.value.lerp(moodTargetC, 1 - Math.exp(-dt * 1.6));
+      blendWater(dt);
       if (bodyY < waterLevel - 0.12 && bodyY - moveY < waterLevel - 0.05) {
         bubbleColour.setRGB(0.86, 0.95, 1).lerp(waterMood.color.value, Math.min(0.72, 0.28 + waterMood.amount.value * 0.45));
         trailBubbles('player', lx - moveX, bodyY - moveY, lz - moveZ, lx, bodyY, lz, dt, bubbleColour);

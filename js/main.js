@@ -320,12 +320,35 @@ vec4 stoneCoat(vec2 p){
   let ac = null, audible = true;
   window.STUDIO_AUDIBLE = true;
   const stoneSounds=[[],[]];
-  const woodSounds=[];
-  let clingTravel=0, clingSoundWait=0;
+  const towerSounds={wood:[],steel:[],dull:[]};
+  let clingLobe=0, clingIdle=0, clingSoundWait=0;
+  // A short visual hand-off between the tower pose and the ground pose (mantling over the
+  // top, stepping off at the bottom) so the eight never snaps from one to the other.
+  const handoff={until:0,span:1,lift:0,quat:new T.Quaternion(),pos:new T.Vector3()};
+  const handoffQuat=new T.Quaternion(), handoffPos=new T.Vector3();
+  function startHandoff(seconds,lift){
+    handoff.quat.copy(eight.quaternion);
+    handoff.pos.copy(eight.position);
+    handoff.span=seconds*1000;
+    handoff.until=performance.now()+handoff.span;
+    handoff.lift=lift;
+  }
+  function blendHandoff(){
+    if(!handoff.until) return;
+    const k=1-(handoff.until-performance.now())/handoff.span;
+    if(k>=1){handoff.until=0;return;}
+    const s=Math.max(0,k)*Math.max(0,k)*(3-2*Math.max(0,k));
+    handoffQuat.copy(eight.quaternion);
+    eight.quaternion.copy(handoff.quat).slerp(handoffQuat,s);
+    handoffPos.copy(eight.position);
+    eight.position.lerpVectors(handoff.pos,handoffPos,s);
+    eight.position.y+=Math.sin(Math.PI*s)*handoff.lift;
+  }
   async function armAudio(){
     try{
       if(!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
       if(ac.state !== 'running') await ac.resume();
+      fillTowerBanks();
     }catch{}
   }
   function makeStoneSound(smallerEnd){
@@ -347,29 +370,67 @@ vec4 stoneCoat(vec2 p){
     for(let i=0;i<data.length;i++) data[i]*=.86/peak;
     return buffer;
   }
-  function makeWoodSound(){
+  // Struck objects ring in a few inharmonic modes; that pattern is what tells wood from steel.
+  function strike(seconds,modes,click,clickDecay,level){
     const rate=32000;
-    const buffer=ac.createBuffer(1,Math.ceil(rate*.22),rate);
+    const buffer=ac.createBuffer(1,Math.ceil(rate*seconds),rate);
     const data=buffer.getChannelData(0);
-    const pitch=.88+.24*Math.random();
-    let lp=0, mid=0, peak=.001;
-    let phase=Math.random()*Math.PI*2, phase2=Math.random()*Math.PI*2;
+    // Each mode is a decaying rotation: a couple of multiplies per sample, no trig.
+    const count=modes.length;
+    const re=new Float64Array(count), im=new Float64Array(count), cr=new Float64Array(count), ci=new Float64Array(count), amps=new Float64Array(count);
+    modes.forEach(([freq,decay,amp],m)=>{
+      const phase=Math.random()*Math.PI*2, r=Math.exp(-1/(decay*rate)), w=2*Math.PI*freq/rate;
+      re[m]=Math.cos(phase); im[m]=Math.sin(phase);
+      cr[m]=r*Math.cos(w); ci[m]=r*Math.sin(w); amps[m]=amp;
+    });
+    let noise=0, bright=0, peak=.001;
     for(let i=0;i<data.length;i++){
       const t=i/rate;
-      const noise=Math.random()*2-1;
-      lp+=.085*(noise-lp);
-      mid+=.22*(noise-mid);
-      const air=noise-lp;
-      phase+=2*Math.PI*pitch*(168+110*Math.exp(-t/.06))/rate;
-      phase2+=2*Math.PI*pitch*(390+55*Math.sin(t*14))/rate;
-      const body=Math.sin(phase)*.62*Math.exp(-t/.08)+Math.sin(phase2)*.2*Math.exp(-t/.04);
-      const scrape=(air*1.8+mid*.9)*Math.exp(-t/.032)+lp*1.25*Math.exp(-t/.11);
-      const creak=(Math.random()<.018?(Math.random()*2-1):0)*Math.exp(-t/.01);
-      const attack=1-Math.exp(-t/.0018);
-      data[i]=attack*(body*.9+scrape*.48+creak*.7);
+      let ring=0;
+      for(let m=0;m<count;m++){
+        const x=re[m]*cr[m]-im[m]*ci[m];
+        im[m]=re[m]*ci[m]+im[m]*cr[m];
+        re[m]=x;
+        ring+=im[m]*amps[m];
+      }
+      noise+=.55*(Math.random()*2-1-noise);
+      bright=noise-bright*.35;
+      const attack=1-Math.exp(-t/.0012);
+      data[i]=attack*(ring+bright*click*Math.exp(-t/clickDecay));
       peak=Math.max(peak,Math.abs(data[i]));
     }
-    for(let i=0;i<data.length;i++) data[i]*=.8/peak;
+    for(let i=0;i<data.length;i++) data[i]*=level/peak;
+    return buffer;
+  }
+  // Hollow timber knock: a warm low mode, two quick overtones and a dry fibrous click.
+  function makeTowerWood(){
+    const f=(185+70*Math.random());
+    return strike(.22,[[f,.055,1],[f*2.57,.03,.42],[f*4.18,.016,.2]],.5,.004,.8);
+  }
+  // Steel: bar-like overtones that keep ringing, with a near-twin mode for a slow beat.
+  function makeTowerSteel(){
+    const f=(560+220*Math.random());
+    return strike(.62,[[f,.4,1],[f*1.0045,.36,.55],[f*2.756,.24,.42],[f*5.404,.12,.24],[f*8.933,.06,.12]],.18,.0025,.74);
+  }
+  // Dull thud — low muffled bump for mixed timber/steel contact.
+  function makeTowerDull(){
+    const rate=32000;
+    const buffer=ac.createBuffer(1,Math.ceil(rate*.18),rate);
+    const data=buffer.getChannelData(0);
+    const pitch=.85+.25*Math.random();
+    let mud=0, peak=.001;
+    let phase=Math.random()*Math.PI*2;
+    for(let i=0;i<data.length;i++){
+      const t=i/rate;
+      mud+=.12*(Math.random()*2-1-mud);
+      phase+=2*Math.PI*pitch*(52+40*Math.exp(-t/.04))/rate;
+      const body=Math.sin(phase)*Math.exp(-t/.07);
+      const cushion=mud*Math.exp(-t/.09);
+      const attack=1-Math.exp(-t/.0035);
+      data[i]=attack*(body*.85+cushion*.4);
+      peak=Math.max(peak,Math.abs(data[i]));
+    }
+    for(let i=0;i<data.length;i++) data[i]*=.76/peak;
     return buffer;
   }
   function playBank(bank, make, amount, rateMin, rateSpan, gainBase, gainScale, gainCap){
@@ -387,8 +448,103 @@ vec4 stoneCoat(vec2 p){
     const bank=stoneSounds[lobe>0?1:0];
     playBank(bank, ()=>makeStoneSound(lobe>0), amount, .94, .12, .13, .16, .65);
   }
+  // Tower voices: [maker, rate, rate spread, gain base, gain per amount, gain cap].
+  const TOWER_VOICES={
+    wood:[()=>makeTowerWood(),.92,.14,.05,.06,.22],
+    steel:[()=>makeTowerSteel(),.94,.1,.045,.05,.19],
+    dull:[()=>makeTowerDull(),.84,.18,.05,.06,.22]
+  };
+  const TOWER_BANK=6;
+  let towerBus=null, towerFilling=false;
+  // Make the tower buffers a few at a time once audio is armed, so the first knock never hitches.
+  function fillTowerBanks(){
+    if(towerFilling||!ac) return;
+    towerFilling=true;
+    const order=[];
+    for(let i=0;i<TOWER_BANK;i++) for(const kind of ['wood','steel','dull']) order.push(kind);
+    // One buffer per idle moment, so making them never lands inside a busy frame.
+    const later=window.requestIdleCallback?fn=>window.requestIdleCallback(fn,{timeout:3000}):fn=>setTimeout(fn,60);
+    const step=()=>{
+      const kind=order.shift();
+      if(!kind) return;
+      if(towerSounds[kind].length<TOWER_BANK) towerSounds[kind].push(TOWER_VOICES[kind][0]());
+      later(step);
+    };
+    setTimeout(()=>later(step),400);
+  }
+  // A short shared room: a little air around each knock instead of a dry click.
+  function towerOut(){
+    if(towerBus) return towerBus;
+    const rate=ac.sampleRate, length=Math.ceil(rate*1.1);
+    const room=ac.createBuffer(2,length,rate);
+    for(let ch=0;ch<2;ch++){
+      const data=room.getChannelData(ch);
+      let smooth=0;
+      for(let i=0;i<length;i++){
+        const t=i/rate;
+        smooth+=.4*(Math.random()*2-1-smooth);
+        data[i]=smooth*Math.exp(-t/.32)*(1-Math.exp(-t/.006));
+      }
+    }
+    const dry=ac.createGain(), wet=ac.createGain(), verb=ac.createConvolver();
+    verb.buffer=room;
+    wet.gain.value=.2;
+    dry.connect(ac.destination);
+    verb.connect(wet).connect(ac.destination);
+    towerBus={dry,verb};
+    return towerBus;
+  }
+  const towerEar=new T.Vector3();
+  function playTower(kind,amount){
+    if (!audible || !ac || ac.state !== 'running') return;
+    const [make,rate,span,base,scale,cap]=TOWER_VOICES[kind];
+    const bank=towerSounds[kind];
+    if(!bank.length) bank.push(make());
+    fillTowerBanks();
+    let pick=Math.floor(Math.random()*bank.length);
+    if(bank.length>1&&pick===bank.last) pick=(pick+1)%bank.length;
+    bank.last=pick;
+    // Higher on the tower the knocks get a little thinner and higher; moving up nudges them
+    // up a touch more, coming down a touch lower — you can hear which way you are going.
+    const rig=window.STUDIO_CLING;
+    const height=rig&&rig.maxY>rig.minY?T.MathUtils.clamp((location.y-rig.minY)/(rig.maxY-rig.minY),0,1):0;
+    const heading=cling?T.MathUtils.clamp(velocity.dot(clingUp)/2.45,-1,1):0;
+    const source=ac.createBufferSource(), gain=ac.createGain();
+    source.buffer=bank[pick];
+    source.playbackRate.value=(rate+span*Math.random())*(1+height*.16+heading*.03);
+    gain.gain.value=Math.min(cap,base+amount*scale);
+    const bus=towerOut();
+    let pan=null;
+    source.connect(gain);
+    if(ac.createStereoPanner){
+      pan=ac.createStereoPanner();
+      camera.updateMatrixWorld();
+      towerEar.setFromMatrixColumn(camera.matrixWorld,0);
+      const dx=location.x-camera.position.x, dz=location.z-camera.position.z;
+      pan.pan.value=T.MathUtils.clamp((dx*towerEar.x+dz*towerEar.z)/3,-.7,.7);
+      gain.connect(pan);
+      pan.connect(bus.dry);
+      pan.connect(bus.verb);
+    }else{
+      gain.connect(bus.dry);
+      gain.connect(bus.verb);
+    }
+    source.onended=()=>{source.disconnect();gain.disconnect();if(pan)pan.disconnect();};
+    source.start();
+  }
+  // Mounting or landing on the tower: a dull timber thud.
   function knockWood(amount){
-    playBank(woodSounds, makeWoodSound, amount, .82, .22, .1, .14, .48);
+    playTower('dull',amount);
+  }
+  // Rolling contact: the eight's two lobes land in turn, and where the outside of the
+  // column is steel the steel answers more often than the timber.
+  function towerContact(amount,lobe){
+    const rig=window.STUDIO_CLING;
+    const share=rig&&rig.steelAt?rig.steelAt(location.x,location.y,location.z,clingNormal.x,clingNormal.y,clingNormal.z):null;
+    const steelLobe=lobe>0?1:0;
+    const f=share==null?.35:share;
+    const chance=T.MathUtils.lerp(.05+.5*steelLobe,.75+.25*steelLobe,f);
+    playTower(Math.random()<chance?'steel':'wood',amount);
   }
   audioButton.addEventListener('click',async () => {
     try {
@@ -431,7 +587,7 @@ vec4 stoneCoat(vec2 p){
   function releaseCling(){
     if(!cling) return;
     cling=false;
-    clingTravel=0; clingSoundWait=0;
+    clingLobe=0; clingIdle=0; clingSoundWait=0;
     if(mode==='ground') travelStatus.textContent='지상';
   }
   function orientRoll(dt){
@@ -461,8 +617,8 @@ vec4 stoneCoat(vec2 p){
     clingNormal.set(blocked.nx,blocked.ny,blocked.nz);
     location.set(blocked.x,blocked.y,blocked.z);
     cling=true;
-    clingTravel=0; clingSoundWait=0;
-    knockWood(.85);
+    clingLobe=0; clingIdle=0; clingSoundWait=0;
+    knockWood(.55);
     if(fromFlight){
       const nx=clingNormal.x, nz=clingNormal.z;
       const dot=velocity.x*nx+velocity.z*nz;
@@ -581,22 +737,47 @@ vec4 stoneCoat(vec2 p){
       strafeAxis.copy(shellAxle);
     }
     desired.set(0,0,0).addScaledVector(clingUp,-kz).addScaledVector(shellAxle,kx);
-    if(desired.lengthSq()>1e-6) desired.normalize().multiplyScalar(2.45);
-    else desired.set(0,0,0);
-    velocity.lerp(desired,ease(desired.lengthSq()?6:8,dt));
+    if(desired.lengthSq()>1e-6){
+      desired.normalize();
+      clingIdle=0;
+      // Climbing costs effort; coming down carries a little weight.
+      const upward=desired.dot(clingUp);
+      const grade=upward>0?1-.3*upward:1-.15*upward;
+      // The eight heaves over each lobe: slower while its centre is being lifted off the
+      // wall, quicker as it tips over onto the next lobe. Strongest when climbing.
+      const reachNow=.91+.19*Math.cos(2*roll)+.09*Math.cos(roll);
+      const lift=(.38*Math.sin(2*roll)+.09*Math.sin(roll))/reachNow;
+      const heave=1-(.2+.14*Math.max(0,upward))*T.MathUtils.clamp(lift*2,-1,1);
+      desired.multiplyScalar(2.45*grade*heave);
+    }else{
+      // Let go and it sags a hand's width down the wall before its grip holds.
+      clingIdle+=dt;
+      const wall=1-Math.abs(clingNormal.y);
+      const sag=location.y>rig.minY+.6?.32*Math.exp(-clingIdle*2.2)*wall:0;
+      desired.copy(clingUp).multiplyScalar(-sag);
+    }
+    velocity.lerp(desired,ease(kx||kz?6:8,dt));
     velocity.addScaledVector(clingNormal,-velocity.dot(clingNormal));
     if(velocity.lengthSq()<0.0001) velocity.set(0,0,0);
     location.addScaledVector(velocity,dt);
     const placed=rig.wrap?rig.wrap(location.x,location.y,location.z,.32):rig.project(clingFace,location.x,location.y,location.z);
-    if(placed && !placed.drop && placed.ny>.55 && standOnRoof(placed)){
-      if(clingNormal.y<.4){
-        velocity.x+=-clingNormal.x*1.1;
-        velocity.z+=-clingNormal.z*1.1;
+    if(placed && !placed.drop && placed.ny>.55){
+      // Mantle over the top edge in a short arc instead of snapping onto the roof.
+      startHandoff(.34,.14);
+      const wallNormal=clingNormal.clone();
+      if(standOnRoof(placed)){
+        if(wallNormal.y<.4){
+          velocity.x+=-wallNormal.x*1.1;
+          velocity.z+=-wallNormal.z*1.1;
+        }
+        knockWood(.32);
+        pose();
+        return;
       }
-      pose();
-      return;
+      handoff.until=0;
     }
     const steppingOff=placed && !placed.drop && placed.y<rig.minY+0.15 && kz>0;
+    if(steppingOff && settleOnGround()) return;
     if(!placed || placed.drop || steppingOff){
       airY=Math.max(location.y,rig.minY);
       verticalSpeed=Math.min(-0.6,velocity.y);
@@ -613,15 +794,32 @@ vec4 stoneCoat(vec2 p){
     if(crawlSpeed>0.0004) roll=wrap(roll-crawlSpeed*dt/radius);
     orientRoll(dt);
     if(crawlSpeed>0.02) heading=Math.atan2(-velocity.z,velocity.x);
+    // A knock each time the eight tips over and a lobe lands on the wall. The landing lobe
+    // alternates — big end, small end — and towerContact turns that into timber and steel.
     clingSoundWait=Math.max(0,clingSoundWait-dt);
-    if(crawlSpeed>0.18){
-      clingTravel+=crawlSpeed*dt;
-      if(clingTravel>0.38 && clingSoundWait<=0){
-        clingTravel=0;
-        clingSoundWait=.07+.05*Math.random();
-        knockWood(Math.min(1.55,.35+crawlSpeed*.45));
-      }
-    }else clingTravel=0;
+    const lobeSide=Math.sign(Math.cos(roll));
+    if(clingLobe!==0 && lobeSide!==0 && lobeSide!==clingLobe && crawlSpeed>0.12 && clingSoundWait<=0){
+      clingSoundWait=.12;
+      towerContact(Math.min(.95,.22+crawlSpeed*.28),clingLobe>0?1:-1);
+    }
+    if(lobeSide!==0) clingLobe=lobeSide;
+  }
+  // Rolling off the foot of the tower: hand the eight straight to the ground, rolling a
+  // little away from the wall, instead of dropping it into a jump.
+  function settleOnGround(){
+    const floor=groundAt(location.x,location.z);
+    if(!Number.isFinite(floor)||location.y-floor>.7) return false;
+    startHandoff(.32,.05);
+    const out=Math.hypot(clingNormal.x,clingNormal.z)||1;
+    const awayX=clingNormal.x/out, awayZ=clingNormal.z/out;
+    releaseCling();
+    velocity.set(awayX*1.1,0,awayZ*1.1);
+    heading=Math.atan2(-velocity.z,velocity.x);
+    location.y=floor; airY=floor; verticalSpeed=0;
+    clingLock=.5; settleTime=.8; hop=0; jumpSpeed=0;
+    setMode('ground');
+    pose();
+    return true;
   }
   function rebound(impact,lobe,first){
     const along=velocity.x*Math.cos(heading)-velocity.z*Math.sin(heading);
@@ -649,7 +847,9 @@ vec4 stoneCoat(vec2 p){
     if(homing||(mode!=='ground'&&!cling)) return;
     if(cling){
       if(clingNormal.y>.55){
+        startHandoff(.26,.08);
         if(standOnRoof({x:location.x,y:location.y,z:location.z})) pose();
+        else handoff.until=0;
       }else{
         clingShove=clingNormal.clone().multiplyScalar(2.8);
         airY=location.y;
@@ -807,6 +1007,7 @@ vec4 stoneCoat(vec2 p){
     contact.position.copy(location).addScaledVector(groundNormal,.004);
     contact.quaternion.copy(terrainTilt).multiply(shadowHeading.setFromAxisAngle(up,heading));
     shadowMat.opacity=.88*Math.exp(-hop*2.2/glyphScale);
+    blendHandoff();
     return foot.y;
   }
   function fly(dt,turn,climb,guide){

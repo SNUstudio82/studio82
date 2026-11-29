@@ -52,6 +52,49 @@
 
     const PLATE_WIDTH = 5.68;
 
+    // Frosted glass cards behind a transparent work: one quad, one cheap shader. No real
+    // backdrop blur (that would need an extra render pass); a milky body, a brighter top,
+    // a diagonal sheen, a fine frost grain, a bright inner rim and a soft drop shadow
+    // carry the look.
+    function glassPanel(spec, width, height) {
+      const pad = 0.16;
+      const cards = spec.cards.slice(0, 4).map(([u0, v0, u1, v1]) => new T.Vector4(
+        ((u0 + u1) / 2 - 0.5) * width, (0.5 - (v0 + v1) / 2) * height, (u1 - u0) / 2 * width, (v1 - v0) / 2 * height));
+      while (cards.length < 4) cards.push(new T.Vector4(0, 0, 0, 0));
+      const material = new T.ShaderMaterial({
+        transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false,
+        uniforms: {cards: {value: cards}, count: {value: Math.min(4, spec.cards.length)}, radius: {value: spec.radius || 0.1}},
+        vertexShader: `varying vec2 vPos;
+          void main(){vPos=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+        fragmentShader: `varying vec2 vPos; uniform vec4 cards[4]; uniform int count; uniform float radius;
+          float box(vec2 p, vec2 b, float r){vec2 q=abs(p)-b+r;return length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;}
+          float grain(vec2 p){return fract(sin(dot(floor(p),vec2(12.9898,78.233)))*43758.5453);}
+          void main(){
+            float d=1e3; vec2 local=vec2(0.0);
+            for(int i=0;i<4;i++){
+              if(i>=count) break;
+              float di=box(vPos-cards[i].xy,cards[i].zw,radius);
+              if(di<d){d=di;local=(vPos-cards[i].xy)/cards[i].zw;}
+            }
+            float inside=1.0-smoothstep(-0.008,0.008,d);
+            float rim=(1.0-smoothstep(0.0,0.035,-d))*inside;
+            float sheen=(1.0-smoothstep(0.0,0.42,abs(local.x*0.55-local.y*0.85+0.35)))*0.09;
+            float body=0.5+0.12*(local.y*0.5+0.5)+(grain(vPos*260.0)-0.5)*0.035;
+            vec3 colour=mix(vec3(0.955,0.972,0.982),vec3(1.0),clamp(rim*0.85+sheen*2.0,0.0,1.0));
+            float alpha=inside*(body+sheen)+rim*0.3;
+            float shadow=(1.0-inside)*0.11*exp(-max(d,0.0)/0.07);
+            colour=mix(colour,vec3(0.15,0.21,0.24),shadow/max(alpha+shadow,1e-4));
+            gl_FragColor=vec4(colour,min(1.0,alpha+shadow));
+          }`
+      });
+      const glass = new T.Mesh(new T.PlaneGeometry(width + pad * 2, height + pad * 2), material);
+      glass.name = 'preview-glass';
+      // Just behind the work: the plate is turned half a revolution, so its local +z faces away.
+      glass.position.z = 0.04;
+      glass.renderOrder = 2;
+      return glass;
+    }
+
     for (const mount of opts.mounts) {
       const work = api.describe(mount);
       const group = new T.Group();
@@ -94,12 +137,15 @@
       } else {
         material = plateMaterial(work);
         const aspect = work.aspect || 1.42 / 1.02;
-        const plateHeight = PLATE_WIDTH / aspect;
-        mesh = new T.Mesh(new T.PlaneGeometry(PLATE_WIDTH, plateHeight), material);
-        foot = work.id === 7 ? 3.05 : 0.45;
+        const plateWidth = work.width || PLATE_WIDTH;
+        const plateHeight = plateWidth / aspect;
+        mesh = new T.Mesh(new T.PlaneGeometry(plateWidth, plateHeight), material);
+        // Works on the water float high like the lake work (7), clear of their number label.
+        foot = work.foot != null ? work.foot : afloat ? 3.05 : 0.45;
         mesh.position.y = plateHeight * 0.5 + foot;
         mesh.rotation.y = Math.PI;
         if (work.media) mesh.renderOrder = 3;
+        if (work.glass) mesh.add(glassPanel(work.glass, plateWidth, plateHeight));
       }
       mesh.name = 'preview-hit-' + work.id;
       mesh.userData.preview = work.id;
@@ -134,7 +180,7 @@
       if (item.fitted || !aspect || !Number.isFinite(aspect)) return;
       item.fitted = true;
       const base = item.mesh.geometry.parameters.height;
-      const height = PLATE_WIDTH / aspect;
+      const height = item.mesh.geometry.parameters.width / aspect;
       item.mesh.scale.y = height / base;
       item.mesh.position.y = height * 0.5 + item.foot;
     }

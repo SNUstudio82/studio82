@@ -4,12 +4,25 @@
 //   poster : 대표 이미지 (항상 보이는 판. 멀리서는 저해상도, 가까우면 고해상도)
 //   video  : 대표 영상/전시 프리뷰 (전시 구역에 들어오면 미리 버퍼링, 가까이 가면 재생)
 //   aspect : 판 비율 (생략하면 포스터 이미지 비율을 그대로 씀)
+//   width  : 판 가로 길이 (생략하면 5.68). 세로 영상은 좁게, 여러 점을 나란히 둔 판은 넓게.
+//   foot   : 판 아래쪽이 바닥(물 위 전시는 수면)에서 떠 있는 높이 (생략하면 땅 위 0.45, 물 위 3.05)
+//   labelLift : 번호 라벨을 띄울 높이. 넓은 판이 옆 라벨을 가릴 때 판 위로 올립니다.
+//   투명 배경 영상(VP9 알파 webm)과 투명 PNG 포스터도 그대로 쓸 수 있습니다.
 // 등록하지 않은 번호는 지금처럼 임시 그림(image / clip / solid)으로 표시됩니다.
 // 동시에 디코딩되는 영상은 항상 1개뿐이라 11개 전시를 모두 영상으로 채워도 됩니다.
 (function (root) {
   'use strict';
 
   const MEDIA = {
+    // 권지영 〈그날의 일몰〉: 해가 걸린 서북쪽 하늘을 등지고 선 노을빛 라이트박스.
+    2: {poster: 'work-02-sunset.jpg', video: 'work-02-sunset.mp4', width: 3.6},
+    // 김은진 〈물방울: The Captured Moment〉: 남쪽 호수 한가운데, 물 위에 떠 있는 판.
+    3: {poster: 'work-03-droplet.jpg', video: 'work-03-droplet.mp4', width: 3.6},
+    // 손예서 〈Coffee Trace〉 no.11 · no.18 · no.20: 투명 배경 세 점을 한 영상으로 묶은 삼면화.
+    // 카드가 투명이라 지형 위에서 글자가 묻히지 않게, 카드 모양 그대로 반투명 유리판(glass)을 뒤에 깝니다.
+    // cards: 이미지 기준 [왼, 위, 오른, 아래] 비율(0~1), radius: 모서리 반경(월드 단위).
+    5: {poster: 'work-05-coffee-trace.png', video: 'work-05-coffee-trace.webm', aspect: 3.2, width: 9.6, foot: 0.9, labelLift: 4.4,
+      glass: {cards: [[0.0093, 0.0297, 0.3027, 0.9688], [0.3530, 0.0297, 0.6465, 0.9688], [0.6968, 0.0297, 0.9902, 0.9688]], radius: 0.11}},
     7: {poster: 'work-07-ending-poster.png', video: 'work-07-ending.webm', aspect: 16 / 9}
     // 1: {poster: 'work-01.jpg'},
     // 2: {poster: 'work-02.jpg', video: 'work-02.webm'},
@@ -41,6 +54,9 @@
       id: mount.id,
       kind,
       aspect: entry?.aspect || null,
+      width: entry?.width || null,
+      foot: entry?.foot ?? null,
+      glass: entry?.glass || null,
       media,
       model: sculpture ? (root.studioAssets?.['wood&steel.glb'] || './wood%26steel.glb') : null,
       x: mount.x,

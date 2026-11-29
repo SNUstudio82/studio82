@@ -153,7 +153,7 @@
     motes.frustumCulled = false;
     rig.add(motes);
 
-    const BUBBLE_CAP = 180;
+    const BUBBLE_CAP = 96;
     const bubbleLifeAttr = new Float32Array(BUBBLE_CAP);
     const bubbleTintAttr = new Float32Array(BUBBLE_CAP * 3);
     const bubbleGeom = new T.SphereGeometry(1, 10, 8);
@@ -294,6 +294,294 @@
         bubbleGeom.attributes.aLife.needsUpdate = true;
         bubbleGeom.attributes.aTint.needsUpdate = true;
       }
+    }
+
+    const SEA_VOLUME = 0.48;
+    const FISH_VOLUME = 0.1;
+    const FISH_FULL = 0.45;
+    const FISH_FAR = 1.25;
+    const SEA_FADE = 3;
+    const FISH_FADE = 0.8;
+    const assetUrl = name => (typeof options.asset === 'function' ? options.asset(name) : './assets/' + name);
+    const seaTrack = new Audio();
+    seaTrack.loop = true;
+    seaTrack.preload = 'none';
+    seaTrack.volume = 0;
+    seaTrack.setAttribute('data-ending', 'sea');
+    const fishTrack = new Audio();
+    fishTrack.loop = true;
+    fishTrack.preload = 'none';
+    fishTrack.volume = 0;
+    fishTrack.setAttribute('data-ending', 'fish');
+    const chimeSrc = [0, 1, 2, 3, 4].map(i => assetUrl('PearlChime' + i + '.wav'));
+    const chimeVoices = [0, 1, 2].map(() => {
+      const voice = new Audio();
+      voice.preload = 'none';
+      voice.setAttribute('data-ending', 'chime');
+      return voice;
+    });
+    let seaArmed = false;
+    let fishArmed = false;
+    for (const track of [seaTrack, fishTrack, ...chimeVoices]) {
+      track.style.display = 'none';
+      document.body.appendChild(track);
+    }
+    function armSeaAudio() {
+      if (!seaArmed) {
+        seaTrack.src = assetUrl('SeaSound.mp3');
+        seaArmed = true;
+      }
+      if (!fishArmed) {
+        fishTrack.src = assetUrl('FishSound.mp3');
+        fishArmed = true;
+      }
+    }
+    let chimeCursor = 0;
+    let nextTouchNote = 0;
+    let nextJourneyNote = 0;
+    let journeyDistance = 0;
+    let lastJourneyDir = null;
+    let seaLevel = 0;
+    let fishLevel = 0;
+    let soundingFish = null;
+
+    function soundOn() {
+      return window.STUDIO_AUDIBLE !== false;
+    }
+
+    function easeVolume(current, target, max, seconds, dt) {
+      const step = Math.max(0.01, max) / Math.max(0.1, seconds) * dt;
+      if (current < target) return Math.min(target, current + step);
+      return Math.max(target, current - step);
+    }
+
+    function keepPlaying(track) {
+      if (!track || track.error) return;
+      if (track.paused) {
+        const play = track.play();
+        if (play && play.catch) play.catch(() => {});
+      }
+    }
+
+    function proximityGain(distance, fullAt, silentAt) {
+      if (!Number.isFinite(distance)) return 0;
+      const t = Math.max(0, Math.min(1, (distance - fullAt) / Math.max(0.05, silentAt - fullAt)));
+      return 1 - t * t * (3 - 2 * t);
+    }
+
+    function playChime(note, gain, pitch) {
+      if (!soundOn() || gain < 0.001) return;
+      const index = ((note % chimeSrc.length) + chimeSrc.length) % chimeSrc.length;
+      const voice = chimeVoices[chimeCursor++ % chimeVoices.length];
+      voice.pause();
+      if (voice.src !== chimeSrc[index]) voice.src = chimeSrc[index];
+      else voice.currentTime = 0;
+      voice.volume = Math.max(0, Math.min(1, gain));
+      voice.playbackRate = pitch || 1;
+      const play = voice.play();
+      if (play && play.catch) play.catch(() => {});
+    }
+
+    function touchNote(fish, time) {
+      if (time < nextTouchNote) return;
+      nextTouchNote = time + 0.4;
+      nextJourneyNote = Math.max(nextJourneyNote, time + 0.22);
+      playChime(fish.index, 0.035, 1);
+    }
+
+    function journeyNote(fish, speed, bend, time) {
+      if (speed < 0.025 || time < nextJourneyNote || journeyDistance < 0.035) return;
+      journeyDistance = 0;
+      nextJourneyNote = time + 0.36;
+      const step = (speed > 0.3 ? 2 : 0) + (bend > 18 ? 1 : 0);
+      playChime(fish.index + step, 0.012 + Math.min(0.014, speed * 0.03), 0.95 + Math.min(0.1, speed * 0.12));
+    }
+
+    const SPLASH_CAP = 8;
+    const splashPlane = new T.PlaneGeometry(1, 1);
+    const splashPool = [];
+    for (let i = 0; i < SPLASH_CAP; i++) {
+      const material = new T.ShaderMaterial({
+        transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false, fog: false,
+        blending: T.AdditiveBlending,
+        uniforms: {uAge: {value: 0}, uSpan: {value: 1.2}, uPower: {value: 1}},
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }`,
+        fragmentShader: `
+          uniform float uAge;
+          uniform float uSpan;
+          uniform float uPower;
+          varying vec2 vUv;
+          void main() {
+            float life = clamp(uAge / max(0.001, uSpan), 0.0, 1.0);
+            float fade = (1.0 - life);
+            fade *= fade;
+            vec2 p = vUv - 0.5;
+            float r = length(p) * 2.0;
+            float ring = smoothstep(0.42, 0.62, r) * (1.0 - smoothstep(0.78, 1.0, r));
+            float crest = exp(-pow((r - mix(0.18, 0.92, life)) * 8.0, 2.0));
+            float foam = crest * (0.55 + 0.45 * (1.0 - life));
+            float alpha = (ring * 0.85 + foam) * fade * uPower;
+            gl_FragColor = vec4(vec3(0.88, 0.96, 1.0), alpha);
+          }`
+      });
+      const mesh = new T.Mesh(splashPlane, material);
+      mesh.visible = false;
+      mesh.renderOrder = 5;
+      mesh.frustumCulled = false;
+      mesh.rotation.x = -Math.PI / 2;
+      group.add(mesh);
+      splashPool.push({mesh, material, age: 0, span: 1.2, on: false, grow: 2.4});
+    }
+    let splashCursor = 0;
+    let wasAboveWater = true;
+    let splashCool = 0;
+    let splashAc = null;
+    const splashBuffers = [];
+
+    function ensureSplashAudio() {
+      if (splashAc) return splashAc;
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      try { splashAc = new Ctx(); } catch { return null; }
+      return splashAc;
+    }
+
+    function makeSplashBuffer(context) {
+      const rate = context.sampleRate;
+      const length = Math.ceil(rate * 0.62);
+      const buffer = context.createBuffer(1, length, rate);
+      const data = buffer.getChannelData(0);
+      let lp = 0, peak = 0.001;
+      for (let i = 0; i < length; i++) {
+        const t = i / rate;
+        const noise = Math.random() * 2 - 1;
+        lp += 0.14 * (noise - lp);
+        const hit = Math.exp(-t / 0.028) * (noise * 0.85 + lp * 0.55);
+        const bowl = Math.sin(2 * Math.PI * (78 + 55 * Math.exp(-t / 0.07)) * t) * Math.exp(-t / 0.11) * 0.5;
+        const spray = (noise - lp) * Math.exp(-t / 0.07) * 0.55;
+        const drip = t > 0.09 ? Math.sin(2 * Math.PI * (210 + t * 90) * t) * Math.exp(-(t - 0.09) / 0.2) * 0.16 : 0;
+        data[i] = hit + bowl + spray + drip;
+        peak = Math.max(peak, Math.abs(data[i]));
+      }
+      for (let i = 0; i < length; i++) data[i] *= 0.72 / peak;
+      return buffer;
+    }
+
+    function playSplashSound(strength) {
+      if (!soundOn()) return;
+      const context = ensureSplashAudio();
+      if (!context) return;
+      if (context.state !== 'running') context.resume().catch(() => {});
+      if (!splashBuffers.length) for (let i = 0; i < 3; i++) splashBuffers.push(makeSplashBuffer(context));
+      const source = context.createBufferSource();
+      const gain = context.createGain();
+      source.buffer = splashBuffers[Math.floor(Math.random() * splashBuffers.length)];
+      source.playbackRate.value = 0.88 + Math.random() * 0.22;
+      gain.gain.value = Math.min(0.55, 0.16 + strength * 0.18);
+      source.connect(gain).connect(context.destination);
+      source.onended = () => { source.disconnect(); gain.disconnect(); };
+      source.start();
+    }
+
+    function spawnSplashRing(x, z, power, delay, span, grow) {
+      const splash = splashPool[splashCursor];
+      splashCursor = (splashCursor + 1) % SPLASH_CAP;
+      splash.on = true;
+      splash.age = -delay;
+      splash.span = span;
+      splash.grow = grow;
+      splash.material.uniforms.uAge.value = 0;
+      splash.material.uniforms.uSpan.value = span;
+      splash.material.uniforms.uPower.value = power;
+      splash.mesh.position.set(x, waterLevel + 0.02, z);
+      splash.mesh.scale.setScalar(0.35);
+      splash.mesh.visible = false;
+    }
+
+    function triggerSplash(x, z, strength) {
+      const power = Math.max(0.45, Math.min(1.6, strength));
+      playSplashSound(power);
+      spawnSplashRing(x, z, power, 0, 1.05 + power * 0.25, 2.1 + power * 1.1);
+      spawnSplashRing(x, z, power * 0.7, 0.08, 1.35 + power * 0.3, 2.8 + power * 1.3);
+      spawnSplashRing(x, z, power * 0.45, 0.18, 1.6 + power * 0.35, 3.4 + power * 1.4);
+      for (let i = 0; i < 10; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = 0.08 + Math.random() * 0.28 * power;
+        spawnBubble(
+          x + Math.cos(a) * r,
+          waterLevel - 0.08 - Math.random() * 0.18,
+          z + Math.sin(a) * r,
+          Math.cos(a) * (0.08 + Math.random() * 0.18),
+          0.28 + Math.random() * 0.35,
+          Math.sin(a) * (0.08 + Math.random() * 0.18),
+          0.05 + Math.random() * 0.08,
+          0.9 + Math.random() * 0.7,
+          bubbleColour.setRGB(0.9, 0.97, 1)
+        );
+      }
+    }
+
+    function stepSplashes(dt) {
+      if (splashCool > 0) splashCool = Math.max(0, splashCool - dt);
+      for (const splash of splashPool) {
+        if (!splash.on) continue;
+        splash.age += dt;
+        if (splash.age < 0) {
+          splash.mesh.visible = false;
+          continue;
+        }
+        if (splash.age >= splash.span) {
+          splash.on = false;
+          splash.mesh.visible = false;
+          continue;
+        }
+        const life = splash.age / splash.span;
+        splash.material.uniforms.uAge.value = splash.age;
+        splash.mesh.scale.setScalar(0.4 + life * splash.grow);
+        splash.mesh.visible = true;
+      }
+    }
+
+    function updateSeaMusic(dt, underwater, lx, bodyY, lz) {
+      const audible = soundOn();
+      if (audible && underwater) armSeaAudio();
+      const seaTarget = audible && underwater ? SEA_VOLUME : 0;
+      seaLevel = easeVolume(seaLevel, seaTarget, SEA_VOLUME, SEA_FADE, dt);
+      seaTrack.volume = seaLevel;
+      if (seaLevel > 0.01) keepPlaying(seaTrack);
+      else if (!seaTrack.paused && seaLevel <= 0.001) seaTrack.pause();
+
+      let nearest = null;
+      let nearestDist = Infinity;
+      if (underwater && audible) {
+        for (const fish of fishes) {
+          if (!fish.object.visible) continue;
+          const d = Math.hypot(fish.position.x - lx, fish.position.y - bodyY, fish.position.z - lz);
+          if (d < nearestDist) {
+            nearestDist = d;
+            nearest = fish;
+          }
+        }
+        if (soundingFish && soundingFish.object.visible) {
+          const current = Math.hypot(soundingFish.position.x - lx, soundingFish.position.y - bodyY, soundingFish.position.z - lz);
+          if (current < FISH_FAR && nearestDist > current * 0.75) {
+            nearest = soundingFish;
+            nearestDist = current;
+          }
+        }
+      }
+      soundingFish = nearest;
+      const gain = audible && underwater ? proximityGain(nearestDist, FISH_FULL, FISH_FAR) : 0;
+      const fishTarget = FISH_VOLUME * gain;
+      fishLevel = easeVolume(fishLevel, fishTarget, FISH_VOLUME, FISH_FADE, dt);
+      fishTrack.volume = fishLevel;
+      if (gain > 0.01) keepPlaying(fishTrack);
+      else if (!fishTrack.paused && fishLevel <= 0.001) fishTrack.pause();
     }
 
     const WAKE_POINTS = 400;
@@ -1126,6 +1414,9 @@ vec3 articulateSea(vec3 original){
         fish.pen.x = 128;
         fish.pen.y = 128;
         ink.prev = {x: fish.pen.x, y: fish.pen.y};
+        touchNote(fish, fish.meet);
+        lastJourneyDir = null;
+        journeyDistance = 0;
         return;
       }
       const scale = Math.max(0.2, fish.object.children[0] ? fish.object.children[0].scale.x : 1);
@@ -1146,6 +1437,18 @@ vec3 articulateSea(vec3 original){
         ink.prev = next;
         return;
       }
+      const dirX = next.x - ink.prev.x;
+      const dirY = next.y - ink.prev.y;
+      const dirLen = Math.hypot(dirX, dirY) || 1;
+      const nx = dirX / dirLen, ny = dirY / dirLen;
+      let bend = 0;
+      if (lastJourneyDir) {
+        const dot = Math.max(-1, Math.min(1, lastJourneyDir.x * nx + lastJourneyDir.y * ny));
+        bend = Math.acos(dot) * 180 / Math.PI;
+      }
+      lastJourneyDir = {x: nx, y: ny};
+      journeyDistance += Math.min(0.025, moved * 0.08);
+      journeyNote(fish, moved, bend, fish.meet);
       ink.field.stroke(ink.prev, next, 32 + Math.min(1, moved * 1.5) * 8);
       ink.path.push({x: next.x / 256, y: next.y / 256});
       if (ink.path.length > 48) ink.path.shift();
@@ -1408,6 +1711,13 @@ vec3 articulateSea(vec3 original){
       const lift = glide && bodyY < waterLevel - 0.2;
       const depth = 1 - T.MathUtils.smoothstep(bodyY, waterLevel - 0.75, waterLevel + 0.08);
       const reveal = inside * depth;
+      const fallSpeed = dt > 0 ? Math.max(0, -moveY / dt) : 0;
+      if (inside > 0.25 && wasAboveWater && bodyY < waterLevel - 0.06 && splashCool <= 0) {
+        const strength = Math.max(0.55, Math.min(2.1, fallSpeed * 0.22 + hop * 0.55 + 0.35));
+        triggerSplash(lx, lz, strength);
+        splashCool = 0.85;
+      }
+      wasAboveWater = bodyY >= waterLevel - 0.02;
       const scene = group.parent;
       let grade = 0;
       if (camera) {
@@ -1428,9 +1738,10 @@ vec3 articulateSea(vec3 original){
       ensure();
       if (pending) { stepLoad(camera); stepLoad(camera); }
       stepWarm(camera);
-      const lakeReady = warmQueue.length === 0;
-      rig.visible = reveal > 0.02 && lakeReady;
-      if (!fishes.length || reveal < 0.02 || !lakeReady) {
+      if (reveal > 0.02 && warmQueue.length) stepWarm(camera);
+      const lakeReady = warmQueue.length === 0 || fishes.length > 0;
+      rig.visible = reveal > 0.02 && (lakeReady || warmQueue.length > 0);
+      if (!fishes.length || reveal < 0.02) {
         dwell = 0;
         if (visitor) {
           visitor.state = 'school';
@@ -1444,6 +1755,8 @@ vec3 articulateSea(vec3 original){
         waterMood.colorC.value.lerp(moodTargetC, 1 - Math.exp(-dt * 1.6));
         drawWake(time);
         stepBubbles(dt);
+        stepSplashes(dt);
+        updateSeaMusic(dt, below > 0.08 || reveal > 0.2, lx, bodyY, lz);
         return;
       }
       for (const school of schoolGroups) {
@@ -1469,6 +1782,10 @@ vec3 articulateSea(vec3 original){
           pick.meet = 0;
           dwell = 0;
           rememberPalette(pick.index);
+          nextTouchNote = 0;
+          nextJourneyNote = 0;
+          journeyDistance = 0;
+          lastJourneyDir = null;
         }
       }
       let washColour = null;
@@ -1553,7 +1870,10 @@ vec3 articulateSea(vec3 original){
           aim.setFromUnitVectors(forward, heading);
           fish.object.quaternion.slerp(aim, 1 - Math.exp(-dt * (circling ? 8 : 1.1)));
         }
-        if (fish.state === 'approach' && beside < 1.8) fish.state = 'near';
+        if (fish.state === 'approach' && beside < 1.8) {
+          fish.state = 'near';
+          touchNote(fish, fish.meet);
+        }
         if (fish.state === 'return' && length < 1.1) fish.state = 'school';
         const fade = T.MathUtils.smoothstep(reveal, 0.02, 0.8);
         for (const material of fish.materials) {
@@ -1569,7 +1889,7 @@ vec3 articulateSea(vec3 original){
           material.envMapIntensity = 0.1 * (1 - fish.dyed * 0.45);
         }
         fish.object.visible = fade > 0.03;
-        if (fish.object.visible && fish.position.y < waterLevel - 0.12 && fish.bubbleFrom.y < waterLevel - 0.05) {
+        if (fish === visitor && fish.object.visible && fish.position.y < waterLevel - 0.12 && fish.bubbleFrom.y < waterLevel - 0.05) {
           bubbleColour.setRGB(0.86, 0.95, 1).lerp(fish.dye, 0.2 + fish.dyed * 0.55);
           trailBubbles(fish.index, fish.bubbleFrom.x, fish.bubbleFrom.y, fish.bubbleFrom.z, fish.position.x, fish.position.y, fish.position.z, dt, bubbleColour);
         }
@@ -1591,6 +1911,8 @@ vec3 articulateSea(vec3 original){
       }
       drawWake(time);
       stepBubbles(dt);
+      stepSplashes(dt);
+      updateSeaMusic(dt, below > 0.08 || reveal > 0.2, lx, bodyY, lz);
     }
 
     return {update, shafts};

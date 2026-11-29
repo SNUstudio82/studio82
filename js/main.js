@@ -280,6 +280,8 @@ vec4 stoneCoat(vec2 p){
   const orbit = {yaw:.20,pitch:.075};
   let pitBlend = 0;
   let heading=.52, roll=-.13, hop=0, jumpSpeed=0, wobble=0, wobbleSpeed=0, lastLobe=0, impactDelay=0;
+  let settleTime=0, tumbleRate=0;
+  const gravity=12.8;
   let mode='ground', airY=0, verticalSpeed=0, paused=false, homing=false, homeStage='climb';
   const flight={yaw:0,pitch:0,bank:0,speed:0,takeoff:0};
   const previousAttitude=new T.Quaternion(), airAttitude=new T.Quaternion();
@@ -292,63 +294,91 @@ vec4 stoneCoat(vec2 p){
   const keyDir = {ArrowUp:[0,-1],KeyW:[0,-1],ArrowDown:[0,1],KeyS:[0,1],ArrowLeft:[-1,0],KeyA:[-1,0],ArrowRight:[1,0],KeyD:[1,0]};
   const wrap = n => Math.atan2(Math.sin(n),Math.cos(n));
   const ease = (rate,dt) => 1-Math.exp(-rate*dt);
-  let ac = null, audible = false;
+  let ac = null, audible = true;
+  window.STUDIO_AUDIBLE = true;
   const stoneSounds=[[],[]];
-  function makeStoneSound(bright){
+  const woodSounds=[];
+  let clingTravel=0, clingSoundWait=0;
+  async function armAudio(){
+    try{
+      if(!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+      if(ac.state !== 'running') await ac.resume();
+    }catch{}
+  }
+  function makeStoneSound(smallerEnd){
     const rate=32000;
-    const buffer=ac.createBuffer(1,Math.ceil(rate*.15),rate);
+    const buffer=ac.createBuffer(1,Math.ceil(rate*.17),rate);
     const data=buffer.getChannelData(0);
-    const size=(bright?1.23:.87)*(.92+Math.random()*.16);
-    const modes=[[395,.24,.019],[1030,.35,.012],[1865,.22,.008],[3470,.12,.005]];
-    const contacts=[[0,1],[.003+Math.random()*.004,.24],[.012+Math.random()*.012,.12]];
-    for(const [delay,force] of contacts){
-      const start=Math.round(delay*rate);
-      let band=0, bass=0;
-      for(let i=start;i<data.length;i++){
-        const t=(i-start)/rate;
-        const noise=Math.random()*2-1;
-        band+=.57*(noise-band);
-        bass+=.10*(band-bass);
-        const grit=(band-bass)*1.6*Math.exp(-t/.0045)+bass*.72*Math.exp(-t/.014);
-        data[i]+=force*grit;
-      }
-      for(const [base,level,decay] of modes){
-        const omega=2*Math.PI*base*size*(.96+Math.random()*.08);
-        for(let i=start;i<data.length;i++){
-          const t=(i-start)/rate;
-          data[i]+=force*level*Math.sin(omega*t)*Math.exp(-t*size/decay);
-        }
-      }
-    }
-    let peak=0;
+    const pitch=(smallerEnd?1.08:.94)*(.96+.08*Math.random());
+    let phase=0,grain=0,muffled=0,peak=.001;
     for(let i=0;i<data.length;i++){
-      data[i]*=Math.min(1,i/8);
+      const t=i/rate;
+      phase+=2*Math.PI*pitch*(69+64*Math.exp(-t/.014))/rate;
+      grain+=.081*(2*Math.random()-1-grain);
+      muffled+=.081*(grain-muffled);
+      const body=(Math.sin(phase)+.27*Math.sin(phase*2.07))*Math.exp(-t/.028);
+      const attack=1-Math.exp(-t/.002);
+      data[i]=attack*(body*.80+3.6*muffled*Math.exp(-t/.018));
       peak=Math.max(peak,Math.abs(data[i]));
     }
-    for(let i=0;i<data.length;i++) data[i]*=.88/peak;
+    for(let i=0;i<data.length;i++) data[i]*=.86/peak;
     return buffer;
   }
-  function knock(amount,lobe) {
+  function makeWoodSound(){
+    const rate=32000;
+    const buffer=ac.createBuffer(1,Math.ceil(rate*.22),rate);
+    const data=buffer.getChannelData(0);
+    const pitch=.88+.24*Math.random();
+    let lp=0, mid=0, peak=.001;
+    let phase=Math.random()*Math.PI*2, phase2=Math.random()*Math.PI*2;
+    for(let i=0;i<data.length;i++){
+      const t=i/rate;
+      const noise=Math.random()*2-1;
+      lp+=.085*(noise-lp);
+      mid+=.22*(noise-mid);
+      const air=noise-lp;
+      phase+=2*Math.PI*pitch*(168+110*Math.exp(-t/.06))/rate;
+      phase2+=2*Math.PI*pitch*(390+55*Math.sin(t*14))/rate;
+      const body=Math.sin(phase)*.62*Math.exp(-t/.08)+Math.sin(phase2)*.2*Math.exp(-t/.04);
+      const scrape=(air*1.8+mid*.9)*Math.exp(-t/.032)+lp*1.25*Math.exp(-t/.11);
+      const creak=(Math.random()<.018?(Math.random()*2-1):0)*Math.exp(-t/.01);
+      const attack=1-Math.exp(-t/.0018);
+      data[i]=attack*(body*.9+scrape*.48+creak*.7);
+      peak=Math.max(peak,Math.abs(data[i]));
+    }
+    for(let i=0;i<data.length;i++) data[i]*=.8/peak;
+    return buffer;
+  }
+  function playBank(bank, make, amount, rateMin, rateSpan, gainBase, gainScale, gainCap){
     if (!audible || !ac || ac.state !== 'running') return;
-    const bank=stoneSounds[lobe>0?1:0];
-    if(!bank.length) for(let i=0;i<3;i++) bank.push(makeStoneSound(lobe>0));
+    if(!bank.length) for(let i=0;i<4;i++) bank.push(make());
     const source=ac.createBufferSource(), gain=ac.createGain();
     source.buffer=bank[Math.floor(Math.random()*bank.length)];
-    source.playbackRate.value=.94+.12*Math.random();
-    gain.gain.value=Math.min(.65,.13+amount*.16);
+    source.playbackRate.value=rateMin+rateSpan*Math.random();
+    gain.gain.value=Math.min(gainCap,gainBase+amount*gainScale);
     source.connect(gain).connect(ac.destination);
     source.onended=()=>{source.disconnect();gain.disconnect();};
     source.start();
   }
+  function knock(amount,lobe) {
+    const bank=stoneSounds[lobe>0?1:0];
+    playBank(bank, ()=>makeStoneSound(lobe>0), amount, .94, .12, .13, .16, .65);
+  }
+  function knockWood(amount){
+    playBank(woodSounds, makeWoodSound, amount, .82, .22, .1, .14, .48);
+  }
   audioButton.addEventListener('click',async () => {
     try {
-      if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
-      if (ac.state !== 'running') await ac.resume();
-      audible=!audible; audioButton.setAttribute('aria-pressed',String(audible));
-      audioButton.title=audible?'돌소리 끄기':'돌소리 켜기'; audioButton.setAttribute('aria-label',audioButton.title);
+      await armAudio();
+      audible=!audible; window.STUDIO_AUDIBLE = audible;
+      audioButton.setAttribute('aria-pressed',String(audible));
+      audioButton.title=audible?'소리 끄기':'소리 켜기'; audioButton.setAttribute('aria-label',audioButton.title);
       if(audible) knock(1,-1);
     } catch { audioButton.title='이 브라우저에서는 소리를 재생할 수 없어요'; }
   });
+  const unlockAudio=()=>{ armAudio(); window.removeEventListener('pointerdown',unlockAudio); window.removeEventListener('keydown',unlockAudio); };
+  window.addEventListener('pointerdown',unlockAudio,{passive:true});
+  window.addEventListener('keydown',unlockAudio);
   if (!document.fullscreenEnabled) fullButton.hidden=true;
   if (fullButton.hidden) fullButton.style.display='none';
   fullButton.addEventListener('click',async () => {
@@ -378,6 +408,7 @@ vec4 stoneCoat(vec2 p){
   function releaseCling(){
     if(!cling) return;
     cling=false;
+    clingTravel=0; clingSoundWait=0;
     if(mode==='ground') travelStatus.textContent='지상';
   }
   function orientRoll(dt){
@@ -407,6 +438,8 @@ vec4 stoneCoat(vec2 p){
     clingNormal.set(blocked.nx,blocked.ny,blocked.nz);
     location.set(blocked.x,blocked.y,blocked.z);
     cling=true;
+    clingTravel=0; clingSoundWait=0;
+    knockWood(.85);
     if(fromFlight){
       const nx=clingNormal.x, nz=clingNormal.z;
       const dot=velocity.x*nx+velocity.z*nz;
@@ -418,7 +451,7 @@ vec4 stoneCoat(vec2 p){
       airY=location.y;
     }
     if(mode==='jumping'||mode==='landing'||mode==='flying'){
-      verticalSpeed=0; flight.speed=0; hop=0; jumpSpeed=0;
+      verticalSpeed=0; flight.speed=0; hop=0; jumpSpeed=0; settleTime=0; tumbleRate=0;
       setMode('ground');
     }
     orientRoll(0);
@@ -450,7 +483,7 @@ vec4 stoneCoat(vec2 p){
       if(spd>2.6){velocity.x*=2.6/spd;velocity.z*=2.6/spd;}
     }
     if(mode==='jumping'||mode==='landing'||mode==='flying'){
-      verticalSpeed=0; flight.speed=0; hop=0; jumpSpeed=0;
+      verticalSpeed=0; flight.speed=0; hop=0; jumpSpeed=0; settleTime=0; tumbleRate=0;
       setMode('ground');
     }
     return true;
@@ -553,9 +586,41 @@ vec4 stoneCoat(vec2 p){
     location.set(placed.x,placed.y,placed.z);
     velocity.addScaledVector(clingNormal,-velocity.dot(clingNormal));
     const radius=glyphScale*(.91+.19*Math.cos(2*roll)+.09*Math.cos(roll));
-    if(velocity.lengthSq()>0.0004) roll=wrap(roll-velocity.length()*dt/radius);
+    const crawlSpeed=velocity.length();
+    if(crawlSpeed>0.0004) roll=wrap(roll-crawlSpeed*dt/radius);
     orientRoll(dt);
-    if(velocity.lengthSq()>0.02) heading=Math.atan2(-velocity.z,velocity.x);
+    if(crawlSpeed>0.02) heading=Math.atan2(-velocity.z,velocity.x);
+    clingSoundWait=Math.max(0,clingSoundWait-dt);
+    if(crawlSpeed>0.18){
+      clingTravel+=crawlSpeed*dt;
+      if(clingTravel>0.38 && clingSoundWait<=0){
+        clingTravel=0;
+        clingSoundWait=.07+.05*Math.random();
+        knockWood(Math.min(1.55,.35+crawlSpeed*.45));
+      }
+    }else clingTravel=0;
+  }
+  function rebound(impact,lobe,first){
+    const along=velocity.x*Math.cos(heading)-velocity.z*Math.sin(heading);
+    const side=Math.abs(along)>.14?Math.sign(along):Math.sign(Math.sin(roll)+.3*lobe)||1;
+    const lift=impact*(lobe>0?.53:.57);
+    jumpSpeed=lift>.48?Math.min(3.9,lift):0;
+    hop=0;
+    wobbleSpeed+=lobe*Math.min(4.3,impact*.76);
+    tumbleRate-=side*impact*(first?.63:.19);
+    if(first){
+      const kick=side*impact*.15/(1+velocity.length());
+      velocity.x+=Math.cos(heading)*kick+groundNormal.x*impact*.24;
+      velocity.z+=-Math.sin(heading)*kick+groundNormal.z*impact*.24;
+      verticalSpeed=0; settleTime=1.6;
+      setMode('ground');
+    }
+    if(impact>.7) knock(Math.min(2.8,impact*.41),lobe);
+    lastLobe=lobe; impactDelay=.14;
+  }
+  function touchDown(lobe){
+    const impact=Math.max(0,-groundNormal.y*verticalSpeed-groundNormal.dot(velocity));
+    rebound(impact,lobe,true);
   }
   function jump(){
     if(homing||(mode!=='ground'&&!cling)) return;
@@ -568,14 +633,14 @@ vec4 stoneCoat(vec2 p){
         verticalSpeed=Math.max(3.1,clingNormal.y*3.2+3.4);
         clingLock=.45;
         releaseCling();
-        hop=0; jumpSpeed=0;
+        hop=0; jumpSpeed=0; settleTime=0;
         setMode('jumping');
         return;
       }
     }
     if(onRoof) highFall=true;
     airY=eight.position.y; verticalSpeed=5.8;
-    hop=0; jumpSpeed=0;
+    hop=0; jumpSpeed=0; settleTime=0;
     setMode('jumping');
   }
   function toggleFlight(){
@@ -596,7 +661,7 @@ vec4 stoneCoat(vec2 p){
       flight.speed=Math.max(flight.speed,7.2);
     }
     airY=eight.position.y; flight.takeoff=.68;
-    hop=0; jumpSpeed=0;
+    hop=0; jumpSpeed=0; settleTime=0; tumbleRate=0;
     setMode('flying');
   }
   const helpButton=document.querySelector('#help'), helpPanel=document.querySelector('#help-panel');
@@ -762,10 +827,15 @@ vec4 stoneCoat(vec2 p){
     if(!supported) eight.position.set(location.x,airY,location.z);
     if(supported && (landing||(guided&&(guide.drop||guide.arc))) && airY<=restingY){
       roofDrop=false;
-      verticalSpeed=0; flight.speed=0; velocity.set(0,0,0);
-      if(!homing){lastLobe=lobe;impactDelay=.16;wasMoving=true;wobbleSpeed=.4;knock(1.1,lobe);}
-      else wobbleSpeed=.18;
-      setMode('ground');
+      flight.speed=0;
+      if(homing){
+        verticalSpeed=0; velocity.set(0,0,0);
+        wobbleSpeed=.18;
+        setMode('ground');
+      }else{
+        wasMoving=true;
+        touchDown(lobe);
+      }
       return;
     }
     if(supported && !landing && !(guided&&(guide.drop||guide.arc))){
@@ -799,7 +869,7 @@ vec4 stoneCoat(vec2 p){
       flight.yaw=distance<.25?orbit.yaw:Math.atan2(dx,dz);
       flight.bank=0; flight.pitch=.55; flight.speed=5.1; flight.takeoff=.68;
       airY=eight.position.y; verticalSpeed=6.2;
-      hop=jumpSpeed=0;
+      hop=jumpSpeed=0; settleTime=0; tumbleRate=0;
       setMode('flying');
     }
     travelStatus.textContent=settleHome?'이륙해서 처음 위치로 돌아갑니다':'이륙해서 그 위치로 이동합니다';
@@ -909,7 +979,7 @@ vec4 stoneCoat(vec2 p){
     onRoof=false;
     highFall=false;
     clearInput();
-    velocity.set(0,0,0); verticalSpeed=0; hop=0; jumpSpeed=0;
+    velocity.set(0,0,0); verticalSpeed=0; hop=0; jumpSpeed=0; settleTime=0; tumbleRate=0;
     flight.speed=0; flight.bank=0;
     location.x=cliffFade.x; location.z=cliffFade.z;
     const floor=groundAt(location.x,location.z,groundNormal);
@@ -956,7 +1026,7 @@ vec4 stoneCoat(vec2 p){
     highFall=false;
     airY=eight.position.y;
     verticalSpeed=Math.min(0, verticalSpeed, jumpSpeed);
-    hop=0; jumpSpeed=0;
+    hop=0; jumpSpeed=0; settleTime=0; tumbleRate=0;
     fallStartedAt=performance.now();
     setMode('falling');
   }
@@ -995,7 +1065,9 @@ vec4 stoneCoat(vec2 p){
       if(blocked&&blocked.ny<.5) mountShell(blocked);
     }
     if(cling){ crawlSculpture(dt); return; }
-    velocity.lerp(desired,ease(x||z?4.5:6.8,dt));
+    settleTime=Math.max(0,settleTime-dt);
+    const brake=mode==='jumping'?.40:T.MathUtils.lerp(6.8,1.5,T.MathUtils.smoothstep(settleTime,0,.85));
+    velocity.lerp(desired,ease(x||z?(mode==='jumping'?2.8:4.5):brake,dt));
     if(velocity.lengthSq()<.0001) velocity.set(0,0,0);
     const speed=velocity.length();
     location.addScaledVector(velocity,dt);
@@ -1009,6 +1081,7 @@ vec4 stoneCoat(vec2 p){
           verticalSpeed=-0.8;
           clingLock=.35;
           highFall=true;
+          settleTime=0;
           setMode('jumping');
           return;
         }
@@ -1017,8 +1090,12 @@ vec4 stoneCoat(vec2 p){
         location.y=deck;
         groundNormal.set(0,1,0);
         if(mode==='jumping' && airY<=deck && verticalSpeed<=0){
-          airY=deck; verticalSpeed=0; highFall=false;
-          setMode('ground');
+          highFall=false;
+          airY=deck;
+          const lobe=pose()>.08?1:-1;
+          touchDown(lobe);
+          lastLobe=lobe;
+          return;
         }
       }
     }
@@ -1032,6 +1109,7 @@ vec4 stoneCoat(vec2 p){
       if(highFall && mode==='ground') highFall=false;
     }
     if(mode==='ground'&&!onRoof&&resolveShell(location.y+.32)) return;
+    const freeSpin=mode==='jumping'||hop>0||jumpSpeed>0;
     // Steer the wheel toward travel. A little sideways slip keeps the two holes visible.
     if(speed>.045){
       let target=Math.atan2(-velocity.z,velocity.x);
@@ -1039,38 +1117,48 @@ vec4 stoneCoat(vec2 p){
       const relative=wrap(target-orbit.yaw), edgeOn=Math.abs(Math.sin(relative));
       if(edgeOn>.84) target-= Math.sign(Math.sin(2*relative)||1)*.43*(edgeOn-.84)/.16;
       heading+=wrap(target-heading)*ease(8,dt);
-      const along=velocity.x*Math.cos(heading)-velocity.z*Math.sin(heading);
-      const radius=glyphScale*(.91+.19*Math.cos(2*roll)+.09*Math.cos(roll));
-      roll=wrap(roll-along/radius*dt);
+      if(!freeSpin){
+        const along=velocity.x*Math.cos(heading)-velocity.z*Math.sin(heading);
+        const radius=glyphScale*(.91+.19*Math.cos(2*roll)+.09*Math.cos(roll));
+        roll=wrap(roll-along/radius*dt);
+      }
     }
+    if(freeSpin) roll=wrap(roll+tumbleRate*dt);
+    tumbleRate*=Math.exp(-2.8*dt);
     const moving=speed>.1;
     if(moving&&!wasMoving)wobbleSpeed+=.36;
     wasMoving=moving;
     impactDelay-=dt;
-    const rockTarget=.035*Math.sin(roll*2.0)*Math.min(1,speed);
+    const fallingTilt=mode==='jumping'?.17*(lastLobe||1)*T.MathUtils.smoothstep(-verticalSpeed,0,4):0;
+    const rockTarget=.035*Math.sin(roll*2.0)*Math.min(1,speed)+fallingTilt;
     wobbleSpeed+=((rockTarget-wobble)*56-wobbleSpeed*6.0)*dt;wobble+=wobbleSpeed*dt;
     let lobe=pose()>.08?1:-1;
     if(mode==='jumping'){
-      verticalSpeed-=12.8*dt; airY+=verticalSpeed*dt;
+      verticalSpeed-=gravity*dt; airY+=verticalSpeed*dt;
       if(resolveShell(airY)) return;
       const gap=airY-eight.position.y;
       if(gap<=0 && verticalSpeed<=0){
-        knock(Math.min(2.7,-verticalSpeed*.4),lobe);
-        setMode('ground');impactDelay=.16;verticalSpeed=0;wobbleSpeed+=.65;
+        highFall=false;
+        touchDown(lobe);
       }else{
         eight.position.y+=Math.max(0,gap);
         shadowMat.opacity=.88*Math.exp(-Math.max(0,gap)*5);
       }
       lastLobe=lobe;return;
     }
-    if(lastLobe && lobe!==lastLobe && speed>.65 && impactDelay<=0){
+    if(settleTime===0 && lastLobe && lobe!==lastLobe && speed>.65 && impactDelay<=0){
       jumpSpeed=Math.max(jumpSpeed,Math.min(.98,speed*(lobe>0?.36:.26)));
       wobbleSpeed+=(lobe>0?1:-1)*Math.min(1.55,speed*.31);
       impactDelay=.14;knock(speed,lobe);
     }
     lastLobe=lobe;
-    if(hop>0||jumpSpeed>0){jumpSpeed-=12.8*dt;hop+=jumpSpeed*dt;
-      if(hop<=0){if(jumpSpeed<-.72)knock(.4,lobe);hop=0;jumpSpeed=0;}
+    if(hop>0||jumpSpeed>0){
+      hop+=jumpSpeed*dt-.5*gravity*dt*dt;
+      jumpSpeed-=gravity*dt;
+      if(hop<=0){
+        if(settleTime>0) rebound(-jumpSpeed,lobe,false);
+        else {if(jumpSpeed<-.72)knock(.4,lobe);hop=0;jumpSpeed=0;}
+      }
     }
     pose();
   }
@@ -1137,6 +1225,7 @@ vec4 stoneCoat(vec2 p){
     clearInput();location.set(spawn.x,0,spawn.z);velocity.set(0,0,0);orbit.yaw=.20;orbit.pitch=.075;
     location.y=groundAt(spawn.x,spawn.z,groundNormal);
     heading=.52;roll=-.13;hop=jumpSpeed=wobble=wobbleSpeed=impactDelay=0;lastLobe=0;wasMoving=false;
+    settleTime=0; tumbleRate=0;
     onRoof=false; highFall=false; roofDrop=false;
     airY=0;verticalSpeed=0;setMode('ground');
     pose();view(0,true);updateCoords();
@@ -1176,7 +1265,7 @@ vec4 stoneCoat(vec2 p){
       location.x=warp.x; location.z=warp.z;
       const floor=groundAt(location.x,location.z,groundNormal);
       if(Number.isFinite(floor)) location.y=floor;
-      hop=jumpSpeed=wobbleSpeed=0; verticalSpeed=0; airY=location.y;
+      hop=jumpSpeed=wobbleSpeed=0; settleTime=0; tumbleRate=0; verticalSpeed=0; airY=location.y;
       flight.speed=0; flight.bank=0;
       setMode('ground');
       if(!resolveShell(location.y+.32)) pose();

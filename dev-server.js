@@ -16,7 +16,9 @@ const types = {
   '.ico': 'image/x-icon',
   '.json': 'application/json; charset=utf-8',
   '.webm': 'video/webm',
-  '.glb': 'model/gltf-binary'
+  '.glb': 'model/gltf-binary',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav'
 };
 
 function openBrowser(url) {

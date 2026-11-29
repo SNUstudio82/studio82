@@ -12,7 +12,7 @@
 <header>
   <h1 class="identity"><button type="button" id="home-title" title="처음 위치로" aria-label="Studio 82, 처음 위치로">Studio 82</button></h1>
   <div class="toolbar">
-    <button id="audio" title="돌소리 켜기" aria-label="돌소리 켜기" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="mute" d="m17 10 4 4m0-4-4 4"/><g class="waves"><path d="M16 8.5a5 5 0 0 1 0 7m2.5-9.5a8.5 8.5 0 0 1 0 12"/></g></svg></button>
+    <button id="audio" title="소리 끄기" aria-label="소리 끄기" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="mute" d="m17 10 4 4m0-4-4 4"/><g class="waves"><path d="M16 8.5a5 5 0 0 1 0 7m2.5-9.5a8.5 8.5 0 0 1 0 12"/></g></svg></button>
     <button id="full" title="전체 화면" aria-label="전체 화면"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
   </div>
 </header>
@@ -41,9 +41,9 @@
   <div class="dock">
     <div id="atlas" class="atlas">
       <div id="atlas-panel" class="atlas-panel" aria-hidden="true">
-        <svg id="atlas-svg" class="atlas-map" viewBox="0 0 216 216" aria-hidden="true"></svg>
+        <svg id="atlas-svg" class="atlas-map" viewBox="0 0 180 180" aria-hidden="true"></svg>
         <button type="button" id="atlas-pin" aria-pressed="false" aria-label="지도 고정" title="지도 고정 (M)"><svg viewBox="0 0 24 24"><circle class="pin-dot" cx="12" cy="12" r="3.1"/><path d="M12 4.5v3M12 16.5V19.5M4.5 12h3M16.5 12H19.5"/></svg></button>
-        <p class="sr-only">전시 공간은 8자 섬입니다. 지도는 같은 윤곽의 등고선이고 작품 번호가 표시됩니다. 호수 물속에도 들어갈 수 있고, 북쪽 호수에서는 투명한 물고기들이 떠다닙니다. 한 마리씩 다가와 잠시 무늬를 남긴 뒤 떠납니다. 절벽 밖으로 나가면 다시 돌아옵니다. 지도의 위쪽은 북쪽입니다.</p>
+        <p class="sr-only">전시 공간은 8자 섬입니다. 색이 다른 숫자 1부터 12까지는 작품 위치이고, 움직이는 검은 8은 나의 현재 위치입니다. 호수 물속에도 들어갈 수 있고, 북쪽 호수에서는 투명한 물고기들이 떠다닙니다. 한 마리씩 다가와 잠시 무늬를 남긴 뒤 떠납니다. 절벽 밖으로 나가면 다시 돌아옵니다. 지도의 위쪽은 북쪽입니다.</p>
       </div>
       <button type="button" id="atlas-open" aria-expanded="false" aria-controls="atlas-panel" aria-label="지도 열기" title="지도 열기 (M)"><svg viewBox="0 0 24 24"><path d="M4 7.5 9 5.5l6 2 5-2v11l-5 2-6-2-5 2z"/><path d="M9 5.5v11M15 7.5v11"/></svg></button>
     </div>

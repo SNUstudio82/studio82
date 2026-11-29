@@ -30,23 +30,15 @@ svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-linecap:round;st
 .actions button:hover{background:#ffffffe0}.actions button:disabled{opacity:.5;cursor:default}
 .actions button:focus-visible{outline:2px solid #233340;outline-offset:3px}
 .dock{display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none}
-.atlas{--map:272px;position:relative;width:var(--map);display:flex;justify-content:flex-end;pointer-events:none}
+.atlas{--map:clamp(136px,13vw,176px);position:relative;width:var(--map);display:flex;justify-content:flex-end;pointer-events:none}
 .atlas-panel{position:absolute;right:0;bottom:calc(100% + 6px);width:var(--map);opacity:0;visibility:hidden;pointer-events:none;transition:opacity 260ms ease,visibility 260ms ease}
 .atlas-panel.is-open{opacity:1;visibility:visible;pointer-events:auto}
-.atlas-map{display:block;width:var(--map);height:var(--map);overflow:visible}
-.atlas-map,.atlas-map *{stroke:none}
-.atlas-map .wash{fill:#f4efe6;opacity:.55}
-.atlas-map{cursor:pointer}
-.atlas-map .island{fill:#f7f4ee;stroke:#5c564e;stroke-width:1.35px;vector-effect:non-scaling-stroke}
-.atlas-map .lake{fill:#d7e6ec;stroke:#7f9aa3;stroke-width:.9px;opacity:.92;vector-effect:non-scaling-stroke}
-.atlas-map .work-num{fill:#24302c;font:600 11px/1 Inter,"Helvetica Neue",Arial,"Apple SD Gothic Neo",sans-serif;text-anchor:middle;dominant-baseline:central;pointer-events:none}
-.atlas-map .contour{fill:none;stroke:#8a8378;stroke-width:.65px;stroke-linecap:round;stroke-linejoin:round;opacity:.55;vector-effect:non-scaling-stroke}
-.atlas-map .contour.index{stroke:#6a645c;stroke-width:1px;opacity:.82}
-.atlas-map .you-arrow,.atlas-map .you-core{fill:#2a2926}
-.atlas-map .you-layer{fill:#2a2926}
-.atlas-map .you-layer-a{opacity:.28}
-.atlas-map .you-layer-b{opacity:.16}
-.atlas-map .you-layer-c{opacity:.08}
+.atlas-map{display:block;width:var(--map);height:auto;aspect-ratio:1;overflow:hidden;cursor:pointer;background:rgba(255,255,255,.70);border:1px solid #33423940;box-shadow:0 2px 9px #27352d14;stroke:none;text-shadow:none}
+.atlas-map text{text-anchor:middle;font-family:Arial,"Helvetica Neue",sans-serif;font-variant-numeric:tabular-nums}
+.atlas-map .island{fill:#8c9d8e;fill-opacity:.20;stroke:#677e76;stroke-width:1.6}
+.atlas-map .lake{fill:#101010;stroke:none}
+.atlas-map .stop-number{font-size:12px;font-weight:700;stroke:none;pointer-events:none}
+.atlas-map .player-eight{font-size:14px;font-weight:900;fill:#000;stroke:none;pointer-events:none}
 #atlas-pin,#atlas-open{position:relative;z-index:1;padding:9px}
 #atlas-pin{position:absolute;top:2px;right:2px}
 #atlas-pin .pin-dot{fill:none}
@@ -55,7 +47,8 @@ svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-linecap:round;st
 .atlas.is-open #atlas-open{visibility:hidden;pointer-events:none}
 #atlas-pin:focus-visible,#atlas-open:focus-visible{outline:2px solid #233340;outline-offset:3px}
 @media(prefers-reduced-motion:reduce){.atlas-panel{transition:none}}
-@media(max-width:720px),(max-height:680px){.atlas{--map:188px}.dock{gap:6px}}
+@media(max-width:720px),(max-height:680px){.dock{gap:6px}}
+@media(max-width:600px),(max-height:520px){.atlas{--map:clamp(105px,26vw,132px)}}
 @media(max-width:540px){footer{flex-wrap:wrap;row-gap:8px}.dock{margin-left:auto}.atlas-panel{bottom:calc(100% + 52px)}}
 @media(pointer:coarse){.controls{gap:7px;align-items:flex-end}.actions{flex-direction:column;gap:3px}.actions button{justify-content:center;min-height:38px;min-width:50px}.actions kbd{display:none}}
 @media(pointer:fine){.actions{gap:0}.actions button{border:0;border-radius:0;border-left:1px solid #26333459;background:transparent;padding:0 0 0 14px;margin-left:14px}.actions button:hover{background:transparent}}

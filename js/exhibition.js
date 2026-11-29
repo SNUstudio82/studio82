@@ -351,36 +351,22 @@
       });
     }
 
-    const ringPath = pts => {
-      let d = '';
-      for (let i = 0; i < pts.length; i++) d += (i ? 'L' : 'M') + pts[i][0].toFixed(2) + ' ' + pts[i][1].toFixed(2);
-      return d + 'Z';
-    };
-    let reach = 0;
-    const right = [], left = [];
-    for (let z = zMin; z <= zMax; z += 1.25) {
-      const e = edges(z);
-      right.push([e[1] * LAND, z * LAND]);
-      left.push([e[0] * LAND, z * LAND]);
-      reach = Math.max(reach, Math.hypot(e[0], z) * LAND);
-    }
-    const tip = edges(zMax);
-    right.push([tip[1] * LAND, zMax * LAND]);
-    left.push([tip[0] * LAND, zMax * LAND]);
-    reach = Math.max(reach, Math.abs(zMin) * LAND, Math.abs(zMax) * LAND);
-    const lakePaths = lakes.map(lake => {
-      const ring = [];
-      for (let i = 0; i < 96; i++) {
-        const a = i * Math.PI / 48, r = shoreRadius(lake, a) * LAND;
-        ring.push([Math.cos(a) * r, lake.z * LAND + Math.sin(a) * r]);
-      }
-      return ringPath(ring);
-    });
-    const map = buildMap(EIGHT, toWorld, (x, z) => contains(x, z) ? sample(x, z) : NaN, {
-      outline: ringPath(right.concat(left.reverse())),
-      lakes: lakePaths,
-      sites: mounts,
-      reach: reach + 4
+    const siteColors = ['#ff003c', '#ff5800', '#009600', '#009ec8', '#103cff', '#7000ff', '#fa009b', '#bc6900', '#00a976', '#0080ff', '#ef2400', '#b400ed'];
+    const mapSites = SITES.map(([lx, lz], index) => ({
+      id: index + 1,
+      x: lx,
+      z: lz,
+      color: siteColors[index % siteColors.length]
+    }));
+    const map = buildMap({
+      localOf,
+      worldOf: (lx, lz) => [EIGHT.x + lx * LAND, EIGHT.z + lz * LAND],
+      zMin,
+      zMax,
+      edges,
+      lakes,
+      shoreRadius,
+      sites: mapSites
     });
     map.panel.inert = true;
     map.panel.setAttribute('aria-hidden', 'true');
@@ -639,101 +625,94 @@
     return lines;
   }
 
-  function buildMap(eight, toWorld, sampleHeight, island) {
+  function buildMap(opts) {
     const panel = document.querySelector('#atlas-panel');
     const svg = document.querySelector('#atlas-svg');
     const rootEl = document.querySelector('#atlas');
     const pin = document.querySelector('#atlas-pin');
     const openBtn = document.querySelector('#atlas-open');
     const NS = 'http://www.w3.org/2000/svg';
-    const view = 216;
-    const anchorX = eight.x;
-    const anchorZ = eight.z;
-    const margin = 16;
-    const fitReach = Math.max(island.reach, Math.hypot(anchorX, anchorZ));
-    const baseScale = (view / 2 - margin) / fitReach;
-    const el = (name, attrs) => {
+    const view = 180;
+    const baseExtent = 151;
+    const el = (name, attrs, parent) => {
       const node = document.createElementNS(NS, name);
       for (const key of Object.keys(attrs)) node.setAttribute(key, attrs[key]);
+      if (parent) parent.appendChild(node);
       return node;
     };
+    const pathOf = arr => 'M' + arr.map(pt => pt.map(n => n.toFixed(2)).join(',')).join('L') + 'Z';
 
     svg.replaceChildren();
-    const defs = el('defs', {});
-    const grad = el('radialGradient', {id: 'contour-soft', cx: '50%', cy: '50%', r: '52%'});
-    grad.appendChild(el('stop', {offset: '34%', 'stop-color': '#fff', 'stop-opacity': '1'}));
-    grad.appendChild(el('stop', {offset: '62%', 'stop-color': '#fff', 'stop-opacity': '0.55'}));
-    grad.appendChild(el('stop', {offset: '84%', 'stop-color': '#fff', 'stop-opacity': '0.22'}));
-    grad.appendChild(el('stop', {offset: '100%', 'stop-color': '#fff', 'stop-opacity': '0.04'}));
-    defs.appendChild(grad);
-    const mask = el('mask', {id: 'contour-fade', maskContentUnits: 'objectBoundingBox'});
-    mask.appendChild(el('rect', {x: '0', y: '0', width: '1', height: '1', fill: 'url(#contour-soft)'}));
-    defs.appendChild(mask);
-    svg.appendChild(defs);
-    const relief = el('g', {id: 'atlas-relief'});
-    svg.appendChild(relief);
-    relief.appendChild(el('path', {class: 'island', d: island.outline, 'vector-effect': 'non-scaling-stroke'}));
-    for (const d of island.lakes) relief.appendChild(el('path', {class: 'lake', d, 'vector-effect': 'non-scaling-stroke'}));
-    const contours = el('g', {mask: 'url(#contour-fade)'});
-    relief.appendChild(contours);
-    const half = Math.ceil(island.reach);
-    for (const line of traceContours(sampleHeight, anchorX, anchorZ, half, 2.4, 1.05)) {
-      contours.appendChild(el('path', {class: line.index ? 'contour index' : 'contour', d: line.d, 'vector-effect': 'non-scaling-stroke'}));
+    const layer = el('g', {class: 'map-layer'}, svg);
+    const group = el('g', {}, layer);
+    const base = el('g', {}, group);
+    const contour = [];
+    for (let z = opts.zMin; z <= opts.zMax; z += 1) {
+      const e = opts.edges(z);
+      contour.push([e[1], z]);
     }
-    const marks = el('g', {id: 'atlas-sites'});
-    for (const site of island.sites) {
-      const text = el('text', {class: 'work-num'});
-      text.textContent = String(site.id);
-      marks.appendChild(text);
+    for (let z = opts.zMax; z >= opts.zMin; z -= 1) {
+      const e = opts.edges(z);
+      contour.push([e[0], z]);
     }
-    svg.appendChild(marks);
-    const you = el('g', {id: 'atlas-you'});
-    you.appendChild(el('circle', {class: 'you-core', cx: '0', cy: '0', r: '7'}));
-    you.appendChild(el('circle', {class: 'you-layer you-layer-a', cx: '0', cy: '0', r: '14'}));
-    you.appendChild(el('circle', {class: 'you-layer you-layer-b', cx: '0', cy: '0', r: '22'}));
-    you.appendChild(el('circle', {class: 'you-layer you-layer-c', cx: '0', cy: '0', r: '32'}));
-    const arrow = el('polygon', {class: 'you-arrow', points: '0,-16 3.1,-6.2 -3.1,-6.2'});
-    you.appendChild(arrow);
-    svg.appendChild(you);
+    el('path', {class: 'island', d: pathOf(contour), fill: '#8c9d8e', 'fill-opacity': '.20', stroke: '#677e76', 'stroke-width': '1.6'}, base);
+    for (const lake of opts.lakes) {
+      const ring = [];
+      for (let i = 0; i < 96; i++) {
+        const a = i * Math.PI / 48, r = opts.shoreRadius(lake, a);
+        ring.push([r * Math.cos(a), lake.z + r * Math.sin(a)]);
+      }
+      el('path', {class: 'lake', d: pathOf(ring), fill: '#101010', stroke: 'none'}, base);
+    }
+    const marks = opts.sites.map(site => {
+      const g = el('g', {}, layer);
+      const label = el('text', {
+        class: 'stop-number',
+        fill: site.color,
+        x: site.id === 1 ? 8 : 0,
+        y: site.id === 1 ? -4 : 4
+      }, g);
+      label.textContent = String(site.id);
+      return g;
+    });
+    const player = el('g', {}, layer);
+    const eightMark = el('text', {class: 'player-eight', y: '5.1'}, player);
+    eightMark.textContent = '8';
+
+    let lastScale, lastX, lastY;
     svg.addEventListener('click', event => {
       const rect = svg.getBoundingClientRect();
       if (rect.width < 1 || rect.height < 1) return;
+      const scale = lastScale || 162 / (baseExtent * 2);
+      const tx = lastX != null ? lastX : 90;
+      const ty = lastY != null ? lastY : 90;
       const px = (event.clientX - rect.left) / rect.width * view;
       const py = (event.clientY - rect.top) / rect.height * view;
-      const scale = landScale > 0 ? landScale : baseScale;
-      const x = anchorX + (px - view / 2) / scale;
-      const z = anchorZ + (py - view / 2) / scale;
+      const lx = (px - tx) / scale;
+      const lz = (py - ty) / scale;
+      const [x, z] = opts.worldOf(lx, lz);
       if (typeof root.STUDIO_TRAVEL === 'function') root.STUDIO_TRAVEL(x, z);
     });
 
-    let landScale = -1;
-    function placeRelief(scale) {
-      relief.setAttribute('transform', `translate(${view / 2} ${view / 2}) scale(${scale})`);
-      landScale = scale;
-    }
     function paint(latest) {
-      const dx = latest.x - anchorX;
-      const dz = latest.z - anchorZ;
-      const reach = Math.hypot(dx, dz);
-      const limit = view / 2 - margin;
-      const scale = reach * baseScale <= limit ? baseScale : limit / Math.max(reach, 0.001);
-      if (Math.abs(scale - landScale) > 0.0001) placeRelief(scale);
-      you.setAttribute('transform', `translate(${(view / 2 + dx * scale).toFixed(2)} ${(view / 2 + dz * scale).toFixed(2)})`);
-      island.sites.forEach((site, index) => {
-        const node = marks.children[index];
-        let ox = site.x - anchorX, oz = site.z - anchorZ;
-        const len = Math.hypot(ox, oz) || 1;
-        const t = len / Math.max(island.reach, 1);
-        const keep = 1 - Math.pow(Math.max(0, (t - 0.4) / 0.6), 1.1) * 0.28;
-        ox *= keep;
-        oz *= keep;
-        node.setAttribute('x', (view / 2 + ox * scale).toFixed(2));
-        node.setAttribute('y', (view / 2 + oz * scale).toFixed(2));
-      });
-      const deg = Math.atan2(latest.dirX, -latest.dirZ) * 180 / Math.PI;
-      arrow.setAttribute('transform', `rotate(${deg.toFixed(2)})`);
+      const [lx, lz] = opts.localOf(latest.x, latest.z);
+      const left = Math.min(-baseExtent, lx - baseExtent * .075);
+      const right = Math.max(baseExtent, lx + baseExtent * .075);
+      const top = Math.min(-baseExtent, lz - baseExtent * .075);
+      const bottom = Math.max(baseExtent, lz + baseExtent * .075);
+      const scale = 162 / Math.max(right - left, bottom - top);
+      const tx = 90 - (left + right) * .5 * scale;
+      const ty = 90 - (top + bottom) * .5 * scale;
+      if (scale !== lastScale || tx !== lastX || ty !== lastY) {
+        group.setAttribute('transform', `translate(${tx} ${ty}) scale(${scale})`);
+        opts.sites.forEach((site, i) => {
+          marks[i].setAttribute('transform', `translate(${tx + site.x * scale} ${ty + site.z * scale})`);
+        });
+        lastScale = scale; lastX = tx; lastY = ty;
+      }
+      player.setAttribute('transform', `translate(${tx + lx * scale} ${ty + lz * scale})`);
     }
-    placeRelief(baseScale);
+    paint({x: EIGHT.x, z: EIGHT.z});
     return {panel, svg, root: rootEl, pin, openBtn, paint};
   }
 

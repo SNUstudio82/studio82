@@ -14,7 +14,12 @@
     status.textContent = '이 들판은 WebGL을 사용해요. 하드웨어 가속을 켠 브라우저에서 열어주세요.';
     return;
   }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8));
+  // Resolution is the biggest GPU cost here. Start a little under the screen's
+  // density and let the loop below lower or raise it to hold the frame rate.
+  const pixelCeiling = Math.min(window.devicePixelRatio || 1, 1.75);
+  const pixelFloor = Math.min(pixelCeiling, 0.8);
+  let pixelRatio = Math.min(pixelCeiling, 1.5);
+  renderer.setPixelRatio(pixelRatio);
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
@@ -27,11 +32,29 @@
   manager.onError = () => { missingMaterial = true; };
   let sceneReady = false;
   let previews = null;
-  manager.onLoad = () => {
+  function reveal() {
+    if (sceneReady) return;
     sceneReady = true;
     previews?.arm();
     if (!missingMaterial) status.hidden = true;
     else status.textContent = '일부 재질을 불러오지 못했어요. 새로고침해 주세요.';
+  }
+  // Compile every shader in the background while the loading note is up.
+  // Drawing first would compile them on the spot and freeze the page.
+  manager.onLoad = () => {
+    const warm = previews?.warmGroup?.();
+    if (warm) scene.add(warm);
+    const done = () => {
+      if (warm) { scene.remove(warm); warm.userData.dispose?.(); }
+      reveal();
+    };
+    let compiling;
+    try {
+      compiling = renderer.compileAsync ? renderer.compileAsync(scene, camera) : Promise.resolve(renderer.compile(scene, camera));
+    } catch (error) {
+      compiling = Promise.resolve();
+    }
+    Promise.race([compiling, new Promise(resolve => setTimeout(resolve, 15000))]).then(done, done);
   };
   const loader = new T.TextureLoader(manager);
 
@@ -222,7 +245,7 @@ vec4 stoneCoat(vec2 p){
   const exhibition = createExhibition(T, baseGround, pitMat, carveUniforms, granite, loader, asset, renderer);
   sampleGround = exhibition.sample;
   scene.add(exhibition.group);
-  previews = window.StudioPreview.create({T, scene, camera, canvas, mounts: exhibition.mounts});
+  previews = window.StudioPreview.create({T, scene, camera, canvas, renderer, mounts: exhibition.mounts});
   if (sceneReady) previews.arm();
   const sun = new T.DirectionalLight(0xfff0d9, 1.6);
   scene.add(sun, sun.target);
@@ -1282,7 +1305,30 @@ vec4 stoneCoat(vec2 p){
   function resize(){renderer.setSize(innerWidth,innerHeight,false);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();view(0,true);}
   window.addEventListener('resize',resize);resize();reset();
   let last=performance.now(), introArmed=false;
+  // Adaptive resolution: once a second look at the median frame time (so a
+  // single loading hitch does not count) and step the pixel ratio.
+  const frameLog=[];
+  let tuneAt=0, settledAt=0, slowRatio=Infinity, slowUntil=0;
+  function tunePixels(now, ms){
+    if(!sceneReady||document.hidden||paused){frameLog.length=0;return;}
+    if(ms>0&&ms<250) frameLog.push(ms);
+    if(now<tuneAt||frameLog.length<40) return;
+    frameLog.sort((a,b)=>a-b);
+    const median=frameLog[frameLog.length>>1];
+    frameLog.length=0; tuneAt=now+1000;
+    let next=pixelRatio;
+    if(median>21){
+      next=Math.max(pixelFloor,pixelRatio*(median>32?.8:.9));
+      slowRatio=pixelRatio; slowUntil=now+30000; settledAt=now;
+    }else if(median<17.6&&now-settledAt>6000&&pixelRatio<pixelCeiling){
+      const cap=now<slowUntil?slowRatio-.1:pixelCeiling;
+      if(pixelRatio+.1<=cap+1e-6){next=pixelRatio+.1; settledAt=now;}
+    }
+    next=Math.round(Math.min(pixelCeiling,next)*20)/20;
+    if(Math.abs(next-pixelRatio)>=.05){pixelRatio=next; renderer.setPixelRatio(pixelRatio);}
+  }
   renderer.setAnimationLoop(now=>{
+    tunePixels(now, now-last);
     const elapsed=Math.min(Math.max((now-last)*.001,0),.07);last=now;
     const steps=Math.max(1,Math.ceil(elapsed/(1/90)));
     if(mode==='falling' && !cliffFade && !warp && now-fallStartedAt>=900) beginCliffFade(now);
@@ -1313,7 +1359,9 @@ vec4 stoneCoat(vec2 p){
     if(sceneReady && !introArmed){introArmed=true; exhibition.armIntro(now);}
     exhibition.sync(now, location.x, location.z, eight.position.y, camera, held.size>0 || pointerKeys.size>0 || !!drag, document.hidden);
     previews.update(now, elapsed, location, velocity, camera, document.hidden);
-    renderer.render(scene,camera);
-    if(sceneReady) canvas.classList.add('ready');
+    if(sceneReady){
+      renderer.render(scene,camera);
+      canvas.classList.add('ready');
+    }
   });
 })();

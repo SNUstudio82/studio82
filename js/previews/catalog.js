@@ -1,33 +1,54 @@
 // What each exhibition shows on the field before anyone opens it.
-// image: a still plate. clip: a short loop. solid: a small sculpture.
-// The full interaction is not running out on the ground.
+//
+// 전시별 미디어 등록: 파일을 assets/ 에 넣고 아래 MEDIA 에 경로만 적으면 됩니다.
+//   poster : 대표 이미지 (항상 보이는 판. 멀리서는 저해상도, 가까우면 고해상도)
+//   video  : 대표 영상/전시 프리뷰 (전시 구역에 들어오면 미리 버퍼링, 가까이 가면 재생)
+//   aspect : 판 비율 (생략하면 포스터 이미지 비율을 그대로 씀)
+// 등록하지 않은 번호는 지금처럼 임시 그림(image / clip / solid)으로 표시됩니다.
+// 동시에 디코딩되는 영상은 항상 1개뿐이라 11개 전시를 모두 영상으로 채워도 됩니다.
 (function (root) {
   'use strict';
+
+  const MEDIA = {
+    7: {poster: 'work-07-ending-poster.png', video: 'work-07-ending.webm', aspect: 16 / 9}
+    // 1: {poster: 'work-01.jpg'},
+    // 2: {poster: 'work-02.jpg', video: 'work-02.webm'},
+  };
 
   const KINDS = ['image', 'clip', 'solid'];
   const LOW = 40;
   const HIGH = 256;
+  // Poster widths in texels. The far plate never needs more than a thumbnail.
+  const POSTER_LOW = 192;
+  const POSTER_HIGH = 1024;
+
+  function url(name) {
+    if (!name) return null;
+    if (/^(?:[a-z]+:|\/|\.)/i.test(name)) return name;
+    return root.studioAssets?.[name] || './assets/' + name;
+  }
 
   function describe(mount) {
-    const ending = mount.id === 7;
     const sculpture = mount.id === 11;
-    const kind = ending ? 'clip' : sculpture ? 'model' : KINDS[(mount.id - 1) % KINDS.length];
-    const plate = kind !== 'solid' && kind !== 'model';
+    const entry = MEDIA[mount.id] || null;
+    const media = entry && (entry.poster || entry.video) ? {
+      poster: url(entry.poster),
+      video: url(entry.video)
+    } : null;
+    const kind = sculpture ? 'model' : media ? 'media' : KINDS[(mount.id - 1) % KINDS.length];
+    const plate = kind === 'image' || kind === 'clip';
     return {
       id: mount.id,
       kind,
-      aspect: ending ? 16 / 9 : null,
-      media: ending ? {
-        poster: root.studioAssets?.['work-07-ending-poster.png'] || './assets/work-07-ending-poster.png',
-        clip: root.studioAssets?.['work-07-ending.webm'] || './assets/work-07-ending.webm'
-      } : null,
+      aspect: entry?.aspect || null,
+      media,
       model: sculpture ? (root.studioAssets?.['wood&steel.glb'] || './wood%26steel.glb') : null,
       x: mount.x,
       z: mount.z,
       y: mount.y,
       tiers: {
-        low: ending ? {size: 160, bytes: 160 * 90 * 4} : {size: plate ? LOW : 0, bytes: plate ? LOW * LOW * 4 : 4096},
-        high: ending ? {size: 512, bytes: 512 * 288 * 4} : {size: plate ? HIGH : 0, bytes: plate ? HIGH * HIGH * 4 : 16384}
+        low: media ? {size: POSTER_LOW} : {size: plate ? LOW : 0, bytes: plate ? LOW * LOW * 4 : 4096},
+        high: media ? {size: POSTER_HIGH} : {size: plate ? HIGH : 0, bytes: plate ? HIGH * HIGH * 4 : 16384}
       }
     };
   }
@@ -75,6 +96,7 @@
   }
 
   root.StudioPreview = root.StudioPreview || {};
+  root.StudioPreview.MEDIA = MEDIA;
   root.StudioPreview.describe = describe;
   root.StudioPreview.paint = paint;
   root.StudioPreview.draw = draw;

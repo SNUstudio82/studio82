@@ -350,6 +350,12 @@
       cache,
       warmGroup,
       focus() { return (engaged || nearestItem())?.work.id || 0; },
+      // The work whose video is on screen right now, if it carries a sky timeline.
+      playback() {
+        if (!player || !player.item.showingVideo || !player.item.work.sky) return null;
+        const video = player.video;
+        return {work: player.item.work, time: video.currentTime, duration: video.duration, dist: player.item.dist};
+      },
       press(clientX, clientY) {
         const rect = opts.canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return;

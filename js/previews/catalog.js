@@ -15,7 +15,27 @@
 
   const MEDIA = {
     // 권지영 〈그날의 일몰〉: 해가 걸린 서북쪽 하늘을 등지고 선 노을빛 라이트박스.
-    2: {poster: 'work-02-sunset.jpg', video: 'work-02-sunset.mp4', width: 3.6},
+    // sky: 영상 초에 맞춘 빛 상자 색 [영상 초, 아래, 가운데, 위] (권지영 제공 · 영상 화면에서 읽은 색).
+    //   이 전시 앞에서 영상이 재생되는 동안 전시장 하늘(아래=지평선, 가운데, 위=천정)이 이 색을 따라가고,
+    //   영상이 반복되면 하늘도 처음 색부터 다시 반복됩니다.
+    //   skyBlack: [어두워지기 시작한 초, 다 밝아진 초]. 마지막 색 → 처음 색 복귀는 영상이 검정인 이 사이에 합니다.
+    2: {poster: 'work-02-sunset.jpg', video: 'work-02-sunset.mp4', width: 3.6,
+      skyBlack: [16.6, 0.5],
+      sky: [
+        [0.00, '#BDA199', '#9EA1B2', '#7F90AD'],
+        [1.38, '#C28C7A', '#AB9599', '#8E8B9C'],
+        [1.75, '#C28C7A', '#AB9599', '#8E8B9C'],
+        [3.23, '#B95F37', '#A96D4F', '#916B60'],
+        [3.61, '#B95F37', '#A96D4F', '#916B60'],
+        [5.13, '#9B3220', '#994733', '#854B42'],
+        [5.53, '#9B3220', '#994733', '#854B42'],
+        [7.36, '#673E31', '#724D41', '#655051'],
+        [8.90, '#673E31', '#724D41', '#655051'],
+        [11.22, '#263C55', '#2F4969', '#2C4A6C'],
+        [13.23, '#263C55', '#2F4969', '#2C4A6C'],
+        [16.15, '#081A33', '#0F2749', '#142D56'],
+        [19.13, '#081A33', '#0F2749', '#142D56']
+      ]},
     // 김은진 〈물방울: The Captured Moment〉: 남쪽 호수 한가운데, 물 위에 떠 있는 판.
     3: {poster: 'work-03-droplet.jpg', video: 'work-03-droplet.mp4', width: 3.6},
     // 손예서 〈Coffee Trace〉 no.11 · no.18 · no.20: 투명 배경 세 점을 한 영상으로 묶은 삼면화.
@@ -61,6 +81,8 @@
       foot: entry?.foot ?? null,
       glass: entry?.glass || null,
       videoFlipX: !!entry?.videoFlipX,
+      sky: entry?.sky || null,
+      skyBlack: entry?.skyBlack || null,
       overlay: entry?.overlay ? {
         image: url(entry.overlay.image),
         scale: entry.overlay.scale ?? 1,

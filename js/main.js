@@ -72,12 +72,22 @@
   // This shader samples display-encoded sky colors directly.
   const sky = new T.Mesh(new T.SphereGeometry(400, 64, 36), new T.ShaderMaterial({
     side:T.BackSide, depthWrite:false, uniforms:{skyMap:{value:skyMap},
-      hazeColor:{value:scene.fog.color.clone().convertLinearToSRGB()}},
+      hazeColor:{value:scene.fog.color.clone().convertLinearToSRGB()},
+      // A work's light box can take over the sky: bottom = horizon, top = zenith.
+      duskLow:{value:new T.Vector3()}, duskMid:{value:new T.Vector3()}, duskHigh:{value:new T.Vector3()},
+      duskAmount:{value:0}},
     vertexShader:`varying vec3 ray; void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
     fragmentShader:`uniform sampler2D skyMap; uniform vec3 hazeColor; varying vec3 ray;
+      uniform vec3 duskLow; uniform vec3 duskMid; uniform vec3 duskHigh; uniform float duskAmount;
       void main(){vec3 d=normalize(ray);float u=atan(d.x,-d.z)/6.2831853+0.5;
       float v=asin(clamp(d.y,-1.0,1.0))/1.5707963;
       vec3 skyColor=texture2D(skyMap,vec2(u,clamp(v,0.001,0.999))).rgb;
+      if(duskAmount>0.0){
+        float h=max(d.y,0.0);
+        vec3 dusk=mix(mix(duskLow,duskMid,smoothstep(0.0,0.3,h)),duskHigh,smoothstep(0.3,0.85,h));
+        float cloud=dot(skyColor,vec3(0.299,0.587,0.114));
+        skyColor=mix(skyColor,dusk*(0.9+0.2*cloud),duskAmount*0.92);
+      }
       float haze=0.94*(1.0-smoothstep(0.015,0.245,d.y));
       gl_FragColor=vec4(mix(skyColor,hazeColor,haze),1.0);}`
   }));
@@ -253,7 +263,75 @@ vec4 stoneCoat(vec2 p){
   Object.assign(sun.shadow.camera,{left:-2,right:2,top:2,bottom:-2,near:1,far:30});
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -.00012; sun.shadow.normalBias = .002;
-  scene.add(new T.HemisphereLight(0xe1f0ff,0xb3a79d,1.05));
+  const hemi = new T.HemisphereLight(0xe1f0ff,0xb3a79d,1.05);
+  scene.add(hemi);
+
+  // 권지영 〈그날의 일몰〉: in front of the light box the field's own sky follows
+  // the video, second by second, and starts over each time the video loops.
+  // The timeline lives with the work in previews/catalog.js (sky, skyBlack).
+  const dusk = {
+    amount: 0,
+    haze: sky.material.uniforms.hazeColor.value.clone(),
+    background: scene.background.clone(),
+    // Display-encoded (sRGB) values, as the sky shader reads them.
+    tones: [new T.Color(), new T.Color(), new T.Color()],
+    a: new T.Color(), b: new T.Color(), linear: new T.Color()
+  };
+  function readHex(hex, out){
+    const n = parseInt(hex.slice(1), 16);
+    return out.setRGB((n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255);
+  }
+  function sampleDusk(work, time, duration){
+    const keys = work.sky, last = keys[keys.length - 1], first = keys[0];
+    const end = Number.isFinite(duration) && duration > 0 ? duration : last[0];
+    const [dark, bright] = work.skyBlack || [end, 0];
+    let from, to, u;
+    if (time >= dark || time < bright){
+      // The video is black here: carry the last colour back round to the first.
+      const span = (end - dark) + bright;
+      u = span > 0 ? (time >= dark ? time - dark : end - dark + time) / span : 1;
+      from = last; to = first;
+    }else{
+      let i = 0;
+      while (i < keys.length - 1 && keys[i + 1][0] <= time) i++;
+      from = keys[i]; to = keys[Math.min(i + 1, keys.length - 1)];
+      const start = i === 0 ? Math.max(from[0], bright) : from[0];
+      u = to[0] > start ? (time - start) / (to[0] - start) : 0;
+    }
+    u = Math.min(1, Math.max(0, u)); u = u * u * (3 - 2 * u);
+    for (let k = 0; k < 3; k++) dusk.tones[k].lerpColors(readHex(from[k + 1], dusk.a), readHex(to[k + 1], dusk.b), u);
+  }
+  // Runs after the exhibition has set this frame's fog and lights (the ending
+  // lake rewrites them every frame), so the sunset is laid over whatever is there.
+  function updateDusk(dt){
+    const play = previews.playback();
+    const live = !!(play && Number.isFinite(play.time));
+    const target = live ? 1 - T.MathUtils.smoothstep(play.dist, 7, 12) : 0;
+    dusk.amount += (target - dusk.amount) * (1 - Math.exp(-dt * (target > dusk.amount ? 1.6 : 1.0)));
+    if (live) sampleDusk(play.work, play.time, play.duration);
+    const uniforms = sky.material.uniforms;
+    if (!live && dusk.amount < .002){
+      if (uniforms.duskAmount.value !== 0){
+        dusk.amount = 0; uniforms.duskAmount.value = 0;
+        uniforms.hazeColor.value.copy(dusk.haze); scene.background.copy(dusk.background);
+      }
+      return;
+    }
+    const a = dusk.amount, [low, mid, high] = dusk.tones;
+    uniforms.duskAmount.value = a;
+    uniforms.duskLow.value.set(low.r, low.g, low.b);
+    uniforms.duskMid.value.set(mid.r, mid.g, mid.b);
+    uniforms.duskHigh.value.set(high.r, high.g, high.b);
+    uniforms.hazeColor.value.copy(dusk.haze).lerp(low, a * .9);
+    const horizon = dusk.linear.copy(low).convertSRGBToLinear();
+    scene.background.copy(dusk.background).lerp(horizon, a * .9);
+    scene.fog.color.lerp(horizon, a * .85);
+    // Light falls with the sky, but never so far that the field goes out.
+    const glow = .299 * mid.r + .587 * mid.g + .114 * mid.b;
+    const dim = 1 + (Math.min(1.05, Math.max(.5, .42 + glow * .95)) - 1) * a;
+    sun.color.lerp(horizon, a * .55); sun.intensity *= dim;
+    hemi.color.lerp(dusk.linear.copy(high).convertSRGBToLinear(), a * .6); hemi.intensity *= dim;
+  }
 
   // A drawn numeral, extruded as a single body with two open counters.
   const glyph = new T.Shape();
@@ -1560,6 +1638,7 @@ vec4 stoneCoat(vec2 p){
     if(sceneReady && !introArmed){introArmed=true; exhibition.armIntro(now);}
     exhibition.sync(now, location.x, location.z, eight.position.y, camera, held.size>0 || pointerKeys.size>0 || !!drag, document.hidden);
     previews.update(now, elapsed, location, velocity, camera, document.hidden);
+    updateDusk(elapsed);
     if(sceneReady){
       renderer.render(scene,camera);
       canvas.classList.add('ready');

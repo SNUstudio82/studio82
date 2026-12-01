@@ -129,10 +129,12 @@ export function create() {
   frame.setAttribute('aria-hidden', 'true');
   frame.tabIndex = -1;
   frame.title = '';
-  // Behind the field's canvas, full size, so the browser keeps drawing it.
+  // Behind the field's canvas, full size and in view, so the browser keeps drawing it,
+  // but fully transparent: never seen itself, e.g. through the loading screen before
+  // the field has drawn anything. Its picture reaches the plate by copying only.
   Object.assign(frame.style, {
     position: 'fixed', left: '0', top: '0', width: WIDTH + 'px', height: HEIGHT + 'px',
-    border: '0', zIndex: '-1', pointerEvents: 'none'
+    border: '0', zIndex: '-1', pointerEvents: 'none', opacity: '0'
   });
   const canvas = document.createElement('canvas');
   canvas.width = WIDTH; canvas.height = HEIGHT;

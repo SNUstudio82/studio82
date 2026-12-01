@@ -15,8 +15,8 @@
   };
   const SKIRT = 1.15;
   const LAND = 0.46;
-  // Eleven works. The north tip (once a twelfth site at [0,132]) is left as open hillside.
-  const SITES = [[0,-124],[-58,-96],[0,-58],[58,-96],[-40,-14],[40,-14],[0,57],[-66,52],[66,52],[-48,108],[48,108]];
+  // Eleven works: [local x, local z, number]. There is no number 8 (the visitor is the 8).
+  const SITES = [[0,-124,1],[-58,-96,2],[0,-58,3],[58,-96,4],[-40,-14,5],[40,-14,6],[0,57,7],[66,52,9],[-48,108,10],[48,108,11],[0,132,12]];
 
   function smooth(e0, e1, x) {
     const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
@@ -86,14 +86,14 @@
       const mid = 1 - T.MathUtils.smoothstep(Math.abs(z), span - 6, span);
       return mix(natural, shelf, reach * mid);
     }
-    const pads = SITES.map(([sx, sz]) => ({sx, sz, y: landform(sx, sz, edges(sz))}));
+    const pads = SITES.map(([sx, sz, id]) => ({sx, sz, id, y: landform(sx, sz, edges(sz))}));
     const padCore = 11, padReach = 24;
     function settle(x, z, y) {
       let best = 0, target = y;
       for (let i = 0; i < pads.length; i++) {
-        const core = i === 10 ? 42 : padCore;
-        const reach = i === 10 ? 64 : padReach;
-        if (i === 6) continue;
+        const core = pads[i].id === 11 ? 42 : padCore;
+        const reach = pads[i].id === 11 ? 64 : padReach;
+        if (pads[i].id === 7) continue;
         const d = Math.hypot(x - pads[i].sx, z - pads[i].sz);
         if (d >= reach) continue;
         const w = d <= core ? 1 : 1 - smooth(core, reach, d);
@@ -329,12 +329,12 @@
       if (Math.hypot(lx, lz - lake.z) < 4) return Math.max(y, waterLevel);
       return y;
     }
-    const mounts = SITES.map(([lx, lz], index) => {
+    const mounts = SITES.map(([lx, lz, id]) => {
       const x = EIGHT.x + lx * LAND, z = EIGHT.z + lz * LAND;
-      return {id: index + 1, x, z, y: stood(lx, lz), yaw: 0};
+      return {id, x, z, y: stood(lx, lz), yaw: 0};
     });
     EIGHT.mounts = mounts;
-    const southLake = mounts[2], northLake = mounts[6];
+    const southLake = mounts.find(m => m.id === 3), northLake = mounts.find(m => m.id === 7);
     const spawn = {x: (southLake.x + northLake.x) / 2, z: (southLake.z + northLake.z) / 2};
 
     const group = new T.Group();
@@ -365,12 +365,13 @@
     if (loader && asset) {
       loader.load(asset('work-labels.png'), sheet => {
         sheet.colorSpace = T.SRGBColorSpace;
-        SITES.forEach(([lx, lz], index) => {
-          const id = index + 1;
+        SITES.forEach(([lx, lz, id]) => {
           const texture = sheet.clone();
           texture.needsUpdate = true;
           texture.repeat.set(0.5, 0.125);
-          texture.offset.set((index % 2) * 0.5, 1 - (1 + Math.floor(index / 2)) * 0.125);
+          // The sheet holds labels 1-12 in two columns, by number.
+          const cell = id - 1;
+          texture.offset.set((cell % 2) * 0.5, 1 - (1 + Math.floor(cell / 2)) * 0.125);
           const material = new T.SpriteMaterial({map: texture, color: 0x000000, transparent: true, depthWrite: false, fog: false, toneMapped: false});
           const label = new T.Sprite(material);
           label.name = 'work-label-' + id;
@@ -388,7 +389,7 @@
       });
     }
 
-    const mapSites = SITES.map(([lx, lz], index) => ({id: index + 1, x: lx, z: lz}));
+    const mapSites = SITES.map(([lx, lz, id]) => ({id, x: lx, z: lz}));
     const map = buildMap({
       localOf,
       worldOf: (lx, lz) => [EIGHT.x + lx * LAND, EIGHT.z + lz * LAND],

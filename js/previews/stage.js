@@ -12,6 +12,8 @@
 
   const api = root.StudioPreview;
   const PLAY = 12;
+  // Default sound distances [starts to be heard, loudest] for any work that makes a sound.
+  const HEAR = [PLAY, 4];
   const PREPARE = 30;
   const RELEASE = 40;
   const SHARP_PIXELS = 42;
@@ -312,8 +314,10 @@
       const show = play && instance.ready;
       if (show) {
         instance.play();
-        const [far, near] = work.hear || [14, 5];
-        const gain = 1 - T.MathUtils.smoothstep(item.dist, near, far);
+        // Same rule as a video's sound: silent where playing starts, loudest up close.
+        const [far, near] = work.hear || HEAR;
+        const reach = Math.min(far, PLAY);
+        const gain = 1 - T.MathUtils.smoothstep(item.dist, Math.min(near, reach - 1), reach);
         if (instance.frame(now, gain)) item.live.texture.needsUpdate = true;
         if (!item.showingVideo) {
           item.showingVideo = true;
@@ -444,16 +448,21 @@
         player.wanted = true;
         video.play().catch(() => { if (player) { player.wanted = false; player.retryAt = performance.now() + 2000; } });
       }
-      // Works with a sound distance (hear) are heard from their own video: louder up close,
-      // silent with the site's sound off, and only after the visitor has touched the page
-      // (unmuting before that makes the browser stop the video).
-      if (item.work.hear) {
+      // Every video is heard from where it stands: louder up close, fading out as you walk
+      // away (videos without a sound track simply stay silent). Silent with the site's sound
+      // off, and only after the visitor has touched the page (unmuting before that makes the
+      // browser stop the video). The fade ends where the video stops playing, so the sound
+      // never cuts off mid-volume, and it eases so a step never jumps the level.
+      {
         const allowed = play && window.STUDIO_AUDIBLE !== false && navigator.userActivation?.hasBeenActive !== false;
-        const [far, near] = item.work.hear;
-        const gain = allowed ? 1 - T.MathUtils.smoothstep(item.dist, near, far) : 0;
-        if (gain > 0.001) {
+        const [far, near] = item.work.hear || HEAR;
+        const reach = Math.min(far, PLAY);
+        const target = allowed ? 1 - T.MathUtils.smoothstep(item.dist, Math.min(near, reach - 1), reach) : 0;
+        player.level = (player.level || 0) + (target - (player.level || 0)) * 0.12;
+        if (target === 0 && player.level < 0.005) player.level = 0;
+        if (player.level > 0.001) {
           if (video.muted) video.muted = false;
-          video.volume = Math.min(1, gain);
+          video.volume = Math.min(1, player.level);
         } else if (!video.muted) video.muted = true;
       }
       const show = play && player.framed;

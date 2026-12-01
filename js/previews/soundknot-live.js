@@ -1,4 +1,4 @@
-// 박동원 〈소리 매듭〉 drawn live on its plate at exhibition 6.
+// 박동원 〈소리 매듭〉 drawn live on its plate at exhibition 10.
 //
 // The artist's preview page (assets/박동원/preview_code/index.html) runs as it
 // is, inside a small same-origin frame tucked behind the field's canvas. It

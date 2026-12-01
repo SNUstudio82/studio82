@@ -477,47 +477,72 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     for(let i=0;i<data.length;i++) data[i]*=.86/peak;
     return buffer;
   }
-  // Struck objects ring in a few inharmonic modes; that pattern is what tells wood from steel.
-  function strike(seconds,modes,click,clickDecay,level){
-    const rate=32000;
-    const buffer=ac.createBuffer(1,Math.ceil(rate*seconds),rate);
-    const data=buffer.getChannelData(0);
-    // Each mode is a decaying rotation: a couple of multiplies per sample, no trig.
-    const count=modes.length;
-    const re=new Float64Array(count), im=new Float64Array(count), cr=new Float64Array(count), ci=new Float64Array(count), amps=new Float64Array(count);
-    modes.forEach(([freq,decay,amp],m)=>{
-      const phase=Math.random()*Math.PI*2, r=Math.exp(-1/(decay*rate)), w=2*Math.PI*freq/rate;
-      re[m]=Math.cos(phase); im[m]=Math.sin(phase);
-      cr[m]=r*Math.cos(w); ci[m]=r*Math.sin(w); amps[m]=amp;
-    });
-    let noise=0, bright=0, peak=.001;
-    for(let i=0;i<data.length;i++){
-      const t=i/rate;
-      let ring=0;
-      for(let m=0;m<count;m++){
-        const x=re[m]*cr[m]-im[m]*ci[m];
-        im[m]=re[m]*ci[m]+im[m]*cr[m];
-        re[m]=x;
-        ring+=im[m]*amps[m];
-      }
-      noise+=.55*(Math.random()*2-1-noise);
-      bright=noise-bright*.35;
-      const attack=1-Math.exp(-t/.0012);
-      data[i]=attack*(ring+bright*click*Math.exp(-t/clickDecay));
-      peak=Math.max(peak,Math.abs(data[i]));
+  // Footfalls on the tower. A step is not a note: the foot hits with a burst of noise and
+  // the material colours it through many short, scattered resonances. A few clean modes
+  // ring as a pitch (the old "음"); a crowd of them, struck by noise, reads as a surface.
+  const STEP_RATE=32000;
+  const logRand=(lo,hi)=>lo*Math.pow(hi/lo,Math.random());
+  // One impact at `at` seconds: a noise burst (soft for a sole on timber, sharp on steel)
+  // heard directly as the scuff/clank, and driving every mode as a two-pole resonator.
+  function impact(data,at,gain,{burst,soft,direct,modes}){
+    const start=Math.floor(at*STEP_RATE), n=Math.ceil(burst*STEP_RATE*6);
+    const excite=new Float32Array(n);
+    let lp=0;
+    for(let i=0;i<n;i++){
+      lp+=soft*((Math.random()*2-1)-lp);
+      excite[i]=lp*Math.exp(-i/(burst*STEP_RATE));
     }
-    for(let i=0;i<data.length;i++) data[i]*=level/peak;
+    for(let i=0;i<n&&start+i<data.length;i++) data[start+i]+=excite[i]*direct*gain;
+    for(const [freq,decay,amp] of modes){
+      const w=2*Math.PI*freq/STEP_RATE, r=Math.exp(-1/(decay*STEP_RATE));
+      const c=2*r*Math.cos(w), r2=r*r, norm=(1-r)*2*Math.sin(w)*amp*gain;
+      const end=Math.min(data.length,start+Math.ceil(decay*STEP_RATE*7));
+      let y1=0,y2=0;
+      for(let i=start;i<end;i++){
+        const k=i-start, y=c*y1-r2*y2+(k<n?excite[k]:0);
+        y2=y1; y1=y;
+        data[i]+=y*norm;
+      }
+    }
+  }
+  function stepBuffer(seconds,level,fill){
+    const buffer=ac.createBuffer(1,Math.ceil(STEP_RATE*seconds),STEP_RATE);
+    const data=buffer.getChannelData(0);
+    fill(data);
+    let peak=.001;
+    for(let i=0;i<data.length;i++) peak=Math.max(peak,Math.abs(data[i]));
+    // A short fade at the tail so a long buffer never ends on a click.
+    const fade=Math.floor(STEP_RATE*.02);
+    for(let i=0;i<data.length;i++) data[i]*=level/peak*Math.min(1,(data.length-i)/fade);
     return buffer;
   }
-  // Hollow timber knock: a warm low mode, two quick overtones and a dry fibrous click.
+  // Timber: a heavy heel on thick boards, then the toe. A dull body thump, the boards'
+  // dry knock spread over many quick modes, and a little grit under the sole.
   function makeTowerWood(){
-    const f=(185+70*Math.random());
-    return strike(.22,[[f,.055,1],[f*2.57,.03,.42],[f*4.18,.016,.2]],.5,.004,.8);
+    const body=logRand(85,135);
+    const modes=[[body,.034,1],[body*logRand(1.9,2.4),.022,.45]];
+    for(let i=0;i<9;i++){const f=logRand(240,1900);modes.push([f,logRand(.007,.02)*(500/f)**.25,logRand(.18,.55)]);}
+    const spec={burst:.0045,soft:.3,direct:.9,modes};
+    return stepBuffer(.28,.82,data=>{
+      impact(data,0,1,spec);
+      impact(data,logRand(.045,.075),logRand(.35,.55),spec);
+      for(let i=0;i<STEP_RATE*.05;i++) if(Math.random()<.004) data[i]+=(Math.random()*2-1)*.05*Math.exp(-i/(STEP_RATE*.02));
+    });
   }
-  // Steel: bar-like overtones that keep ringing, with a near-twin mode for a slow beat.
+  // Steel: a boot coming down on plate. A sharp clank into a dense, inharmonic shimmer
+  // that dies in a fraction of a second, the structure's thud under it, the toe, and
+  // the loose plate rattling once or twice in its seat.
   function makeTowerSteel(){
-    const f=(560+220*Math.random());
-    return strike(.62,[[f,.4,1],[f*1.0045,.36,.55],[f*2.756,.24,.42],[f*5.404,.12,.24],[f*8.933,.06,.12]],.18,.0025,.74);
+    const modes=[[logRand(70,110),.05,.9]];
+    for(let i=0;i<16;i++){const f=logRand(320,5200);modes.push([f,logRand(.05,.16)*(900/f)**.35,logRand(.12,.5)]);}
+    const spec={burst:.0012,soft:.75,direct:.55,modes};
+    return stepBuffer(.5,.76,data=>{
+      impact(data,0,1,spec);
+      let t=logRand(.04,.065);
+      impact(data,t,logRand(.4,.6),spec);
+      const rattles=1+Math.floor(Math.random()*3);
+      for(let k=1;k<=rattles;k++){ t+=logRand(.018,.032); impact(data,t,.22*Math.pow(.55,k),spec); }
+    });
   }
   // Dull thud — low muffled bump for mixed timber/steel contact.
   function makeTowerDull(){
@@ -643,15 +668,10 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   function knockWood(amount){
     playTower('dull',amount);
   }
-  // Rolling contact: the eight's two lobes land in turn, and where the outside of the
-  // column is steel the steel answers more often than the timber.
+  // Rolling contact: the eight's two lobes land in turn, one foot on steel and the next
+  // on timber, so climbing walks steel, wood, steel, wood.
   function towerContact(amount,lobe){
-    const rig=window.STUDIO_CLING;
-    const share=rig&&rig.steelAt?rig.steelAt(location.x,location.y,location.z,clingNormal.x,clingNormal.y,clingNormal.z):null;
-    const steelLobe=lobe>0?1:0;
-    const f=share==null?.35:share;
-    const chance=T.MathUtils.lerp(.05+.5*steelLobe,.75+.25*steelLobe,f);
-    playTower(Math.random()<chance?'steel':'wood',amount);
+    playTower(lobe>0?'steel':'wood',amount);
   }
   audioButton.addEventListener('click',async () => {
     try {

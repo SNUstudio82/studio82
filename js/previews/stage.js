@@ -180,12 +180,156 @@
       mesh.userData.preview = work.id;
       group.add(mesh);
       opts.scene.add(group);
-      items.push({
+      const item = {
         work, group, mesh, material, foot,
         plate: !!material && work.kind !== 'solid',
         fitted: !!work.aspect,
-        dist: Infinity, pixels: 0, tier: null, bound: null, showingVideo: false
-      });
+        dist: Infinity, pixels: 0, tier: null, bound: null, showingVideo: false,
+        live: null, piece: null
+      };
+      items.push(item);
+      if (work.piece) addPiece(item);
+    }
+
+    // ---- a 3D piece standing beside the plate (박주찬's cube) ---------
+    // It turns with the plate, so it always stands at the plate's right as seen.
+    // Its animation holds at the first frame until the work's preview plays.
+    function addPiece(item) {
+      const spec = item.work.piece;
+      const holder = new T.Group();
+      holder.name = 'preview-piece-' + item.work.id;
+      holder.position.set(spec.at?.[0] ?? 3, (spec.at?.[1] ?? 1.6) + item.foot, spec.at?.[2] ?? 0.4);
+      item.group.add(holder);
+      api.loadGlb(T, spec.model).then(({scene, clips}) => {
+        const box = new T.Box3().setFromObject(scene);
+        const size = box.getSize(new T.Vector3());
+        scene.scale.setScalar((spec.size || 1.5) / Math.max(size.x, size.y, size.z, 1e-6));
+        scene.position.sub(box.getCenter(new T.Vector3()).multiplyScalar(scene.scale.x));
+        scene.traverse(part => {
+          if (!part.isMesh) return;
+          part.userData.preview = item.work.id;
+          // The glyph faces sit only 0.0004 outside each cubie's body. From a distance the
+          // depth buffer cannot tell the two apart and they flicker through each other
+          // (the "static" on the faces), so the glyph faces always win the depth test.
+          if (part.material.map) {
+            part.material.polygonOffset = true;
+            part.material.polygonOffsetFactor = -1;
+            part.material.polygonOffsetUnits = -4;
+          }
+        });
+        const mixer = new T.AnimationMixer(scene);
+        const actions = clips.map(clip => mixer.clipAction(clip).play());
+        mixer.update(0);
+        const renderer = opts.renderer;
+        const ready = renderer && renderer.compileAsync
+          ? renderer.compileAsync(scene, opts.camera, opts.scene).catch(() => {})
+          : Promise.resolve();
+        return ready.then(() => {
+          holder.add(scene);
+          freezePiece(scene, true);
+          item.piece = {holder, mixer, actions, bob: Math.random() * 6, moving: false};
+        });
+      }).catch(error => console.warn(error));
+    }
+
+    // Only while its preview plays does the piece move at all: roll and float. Otherwise it
+    // rests in its first pose (the cipher), its matrices frozen, and far off it is not drawn
+    // (the plate's picture already shows it), so it costs nothing until you come close.
+    const PIECE_FAR = 45;
+    function freezePiece(model, frozen) {
+      // Settle the pose first, then stop recomputing it; the plate turning still carries it along.
+      if (frozen) model.traverse(part => { part.matrixAutoUpdate = true; });
+      if (frozen) model.updateMatrixWorld(true);
+      model.traverse(part => { part.matrixAutoUpdate = !frozen; });
+    }
+    function drivePiece(item, play, dt, now) {
+      const piece = item.piece;
+      if (!piece) return;
+      const model = piece.holder.children[0];
+      const visible = play || item.dist < PIECE_FAR;
+      if (piece.holder.visible !== visible) piece.holder.visible = visible;
+      if (play) {
+        if (!piece.moving) { piece.moving = true; freezePiece(model, false); }
+        piece.mixer.update(dt);
+        // A slow float, so it reads as an object held in the air, not a sign.
+        model.position.y = Math.sin(now * 0.0011 + piece.bob) * 0.06;
+      } else if (piece.moving) {
+        piece.moving = false;
+        piece.mixer.setTime(0);
+        model.position.y = 0;
+        freezePiece(model, true);
+      }
+    }
+
+    // ---- live works: the artist's own code drawing onto the plate --------
+    // Only the work you stand at draws; elsewhere its poster shows, as with videos.
+    // Loads a live work's module and starts it. Its heavy setup (and, where the work
+    // offers warm(), every shader it will ever need) is done before this resolves.
+    function startLive(item) {
+      const work = item.work;
+      item.live = {instance: null, texture: null};
+      return import('./' + work.live).then(module => {
+        const instance = module.create();
+        return instance.whenReady.then(() => instance.warm?.()).then(() => {
+          if (instance.failed) { item.liveFailed = true; instance.dispose?.(); return; }
+          const texture = new T.CanvasTexture(instance.canvas);
+          texture.colorSpace = T.SRGBColorSpace;
+          texture.minFilter = T.LinearFilter;
+          texture.generateMipmaps = false;
+          item.live.instance = instance;
+          item.live.texture = texture;
+        });
+      }).catch(error => { item.liveFailed = true; console.warn(work.live, error); });
+    }
+
+    function driveLive(item, play, now) {
+      if (!item.live) {
+        if (!started || item.dist > PREPARE || item.liveFailed) return;
+        startLive(item);
+        return;
+      }
+      const work = item.work;
+      const instance = item.live.instance;
+      // Failed (or too heavy here): back to the poster, and the work's video takes over if it has one.
+      // Walked away: works that can be torn down (박동원's frame) are, and come back fresh.
+      const failedNow = instance && instance.failed;
+      if (failedNow || (instance && instance.dispose && item.dist > RELEASE && !play)) {
+        if (item.showingVideo) {
+          item.showingVideo = false;
+          const asset = item.bound && cache.get(item.bound);
+          if (asset && asset.texture) item.material.map = asset.texture;
+          else resetPlate(item);
+        }
+        instance.pause();
+        instance.dispose?.();
+        item.live.texture.dispose();
+        item.live = failedNow ? {instance: null, texture: null} : null;
+        if (failedNow) item.liveFailed = true;
+        return;
+      }
+      if (!instance || instance.failed) return;
+      if (item.dist < PREPARE) instance.prepare();
+      const show = play && instance.ready;
+      if (show) {
+        instance.play();
+        const [far, near] = work.hear || [14, 5];
+        const gain = 1 - T.MathUtils.smoothstep(item.dist, near, far);
+        if (instance.frame(now, gain)) item.live.texture.needsUpdate = true;
+        if (!item.showingVideo) {
+          item.showingVideo = true;
+          item.live.texture.needsUpdate = true;
+          item.material.map = item.live.texture;
+          item.material.color.set(0xffffff);
+          item.material.opacity = 1;
+        }
+      } else {
+        instance.pause();
+        if (item.showingVideo) {
+          item.showingVideo = false;
+          const asset = item.bound && cache.get(item.bound);
+          if (asset && asset.texture) item.material.map = asset.texture;
+        }
+      }
     }
 
     function resetPlate(item) {
@@ -300,6 +444,18 @@
         player.wanted = true;
         video.play().catch(() => { if (player) { player.wanted = false; player.retryAt = performance.now() + 2000; } });
       }
+      // Works with a sound distance (hear) are heard from their own video: louder up close,
+      // silent with the site's sound off, and only after the visitor has touched the page
+      // (unmuting before that makes the browser stop the video).
+      if (item.work.hear) {
+        const allowed = play && window.STUDIO_AUDIBLE !== false && navigator.userActivation?.hasBeenActive !== false;
+        const [far, near] = item.work.hear;
+        const gain = allowed ? 1 - T.MathUtils.smoothstep(item.dist, near, far) : 0;
+        if (gain > 0.001) {
+          if (video.muted) video.muted = false;
+          video.volume = Math.min(1, gain);
+        } else if (!video.muted) video.muted = true;
+      }
       const show = play && player.framed;
       if (show && !item.showingVideo) {
         item.showingVideo = true;
@@ -350,6 +506,18 @@
       cache,
       warmGroup,
       focus() { return (engaged || nearestItem())?.work.id || 0; },
+      // While the loading note is still up: start the live works within reach of the
+      // starting point, so their one-time setup never stalls the walk. Resolves when
+      // they are ready, or after `wait` ms whatever happens.
+      preloadNear(x, z, wait = 8000) {
+        const near = items.filter(item => item.work.live && !item.live &&
+          Math.hypot(item.work.x - x, item.work.z - z) < PREPARE);
+        if (!near.length) return Promise.resolve();
+        return Promise.race([
+          Promise.all(near.map(startLive)),
+          new Promise(resolve => setTimeout(resolve, wait))
+        ]);
+      },
       // The work whose video is on screen right now, if it carries a sky timeline.
       playback() {
         if (!player || !player.item.showingVideo || !player.item.work.sky) return null;
@@ -390,6 +558,7 @@
         if (hidden) {
           if (player && !player.video.paused) player.video.pause();
           if (player) player.wanted = false;
+          for (const item of items) item.live?.instance?.pause();
           return;
         }
         const viewHeight = opts.canvas.clientHeight || 1;
@@ -407,7 +576,9 @@
         // Keep the one video with the focused work; drop it when that changes.
         // A player is only replaced when another work actually wants it, so
         // standing between two works never makes the video flicker in and out.
+        // A live work plays its video only as a stand-in, when its code could not run.
         const wantsVideo = !!(focus && focus.work.media && focus.work.media.video && started &&
+          (!focus.work.live || focus.liveFailed) &&
           !focus.videoFailed && (focus === engaged || focus.dist < PREPARE));
         if (player && player.failed) player.item.videoFailed = true;
         if (player && (player.failed || player.item.dist > RELEASE || (wantsVideo && player.item !== focus))) closePlayer();
@@ -428,6 +599,8 @@
             else if (item.bound) cache.touch(item.bound);
           }
           if (item.work.media && item.work.media.video) drivePlayer(item, playing);
+          if (item.work.live) driveLive(item, playing, now);
+          if (item.work.piece) drivePiece(item, playing, dt, now);
           if (playing && clipDue && item.work.kind === 'clip' && item.tier === 'high') {
             const asset = cache.get(item.work.id + ':high');
             if (asset && asset.canvas) {

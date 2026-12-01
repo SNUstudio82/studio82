@@ -14,6 +14,28 @@
   'use strict';
 
   const MEDIA = {
+    // 조한진 〈RhythmicVisual v12-lite〉: 일곱 개의 12/3 리듬 커브. 영상이 아니라 작품 코드가 판 위에서 실시간으로 그려집니다.
+    //   live   : 가까이 가면 불러오는 실시간 모듈 (js/previews/ 기준). 작가 원본은 assets/조한진/rhythm_visualiser_lite/.
+    //   poster : 멀리서 보이는 정지 화면 (원본을 그대로 실행해 찍은 한 장면, 투명 배경).
+    //   hear   : 소리(징)가 들리기 시작하는 거리 / 가장 크게 들리는 거리. 사이트 소리 버튼이 꺼져 있으면 무음.
+    //   배경이 투명한 작업이라 원본이 놓이던 밝은 화면 대신 반투명 유리판(glass)을 뒤에 깝니다.
+    1: {poster: 'work-01-rhythm.png', live: 'rhythm-live.js', width: 4.2, hear: [14, 5],
+      glass: {cards: [[0, 0, 1, 1]], radius: 0.12}},
+    // 박주찬 〈풀어 읽기 Unravel〉: 대표 이미지 판 + 판 왼쪽에 떠서 구르는 3×3 글자 큐브 (작가가 만든 glb, 10초 반복). 오른쪽은 번호 라벨 자리.
+    //   piece : 판 옆에 세우는 3D 작품. size 는 큐브 한 변 길이, at 은 판 중심 기준 [오른쪽, 높이, 앞] 위치.
+    //   큐브는 멀리서는 암호문 자세로 멈춰 있고, 가까이 가면(영상이 재생되는 거리) 구르며 평문으로 풀립니다.
+    //   참고 이미지·작품 정보 원본은 assets/박주찬/.
+    4: {poster: 'work-04-unravel.png', width: 3.6,
+      piece: {model: 'work-04-unravel.glb', size: 1.7, at: [-3.2, 1.9, 0.5]}},
+    // 박동원 〈소리 매듭〉: 검은 바탕 위 흰 유리관 매듭 하나. 소리 A → B → C 를 5초씩 15초 주기로 반복하며 매듭이 바뀝니다.
+    //   live  : 작가 1순위인 실행 코드(assets/박동원/preview_code/)를 그대로 돌려 판에 실시간으로 옮겨 그립니다.
+    //           원본은 한 프레임에 약 28ms 를 썼는데, 거의 전부가 화면에 나오지 않는 계산(숨겨진 구·투명한 모래·숨겨진 측정 패널)이라
+    //           전시장에서 불러올 때만 그 계산을 건너뜁니다 (soundknot-live.js 의 HIDDEN_WORK, 작가 파일은 그대로).
+    //           소리는 브라우저에서 직접 합성되고, hear 거리와 사이트 소리 버튼에 따라 커지고 꺼집니다.
+    //   video : 작가 2순위. 실행 코드가 이 기기에서 돌지 못하거나 3초 넘게 무거우면 자동으로 이 영상(소리 포함)으로 바뀝니다.
+    //           원본 1080p 를 960×540 으로 다시 인코딩 (원본은 assets/박동원/).
+    //   poster: 대표이미지에 양옆 검은 여백을 붙여 16:9 로 맞춘 것 (원본 3:2 는 assets/박동원/대표이미지.png).
+    6: {poster: 'work-06-soundknot.jpg', live: 'soundknot-live.js', video: 'work-06-soundknot.mp4', aspect: 16 / 9, width: 5.2, hear: [16, 6]},
     // 권지영 〈그날의 일몰〉: 해가 걸린 서북쪽 하늘을 등지고 선 노을빛 라이트박스.
     // sky: 영상 초에 맞춘 빛 상자 색 [영상 초, 아래, 가운데, 위] (권지영 제공 · 영상 화면에서 읽은 색).
     //   이 전시 앞에서 영상이 재생되는 동안 전시장 하늘(아래=지평선, 가운데, 위=천정)이 이 색을 따라가고,
@@ -47,8 +69,6 @@
       overlay: {image: '손예서_메인이미지.svg', scale: 1.9, lift: 2.0, opacity: 0.98, square: true},
       glass: {cards: [[0.0093, 0.0297, 0.3027, 0.9688], [0.3530, 0.0297, 0.6465, 0.9688], [0.6968, 0.0297, 0.9902, 0.9688]], radius: 0.11}},
     7: {poster: 'work-07-ending-poster.png', video: 'work-07-ending.webm', aspect: 16 / 9}
-    // 1: {poster: 'work-01.jpg'},
-    // 2: {poster: 'work-02.jpg', video: 'work-02.webm'},
   };
 
   const KINDS = ['image', 'clip', 'solid'];
@@ -81,6 +101,9 @@
       foot: entry?.foot ?? null,
       glass: entry?.glass || null,
       videoFlipX: !!entry?.videoFlipX,
+      live: entry?.live || null,
+      hear: entry?.hear || null,
+      piece: entry?.piece ? {...entry.piece, model: url(entry.piece.model)} : null,
       sky: entry?.sky || null,
       skyBlack: entry?.skyBlack || null,
       overlay: entry?.overlay ? {

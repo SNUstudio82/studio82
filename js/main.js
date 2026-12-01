@@ -16,9 +16,11 @@
   }
   // Resolution is the biggest GPU cost here. Start a little under the screen's
   // density and let the loop below lower or raise it to hold the frame rate.
-  const pixelCeiling = Math.min(window.devicePixelRatio || 1, 1.75);
-  const pixelFloor = Math.min(pixelCeiling, 0.8);
-  let pixelRatio = Math.min(pixelCeiling, 1.5);
+  // Capped at 1.5 (a 2x laptop screen draws 44% fewer pixels than at 2) and starting at
+  // 1.25; it only climbs back once frames show room to spare.
+  const pixelCeiling = Math.min(window.devicePixelRatio || 1, 1.5);
+  const pixelFloor = Math.min(pixelCeiling, 0.7);
+  let pixelRatio = Math.min(pixelCeiling, 1.25);
   renderer.setPixelRatio(pixelRatio);
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
@@ -31,7 +33,7 @@
   let missingMaterial = false;
   manager.onError = () => { missingMaterial = true; };
   let sceneReady = false;
-  let previews = null;
+  let previews = null, livePreload = null;
   function reveal() {
     if (sceneReady) return;
     sceneReady = true;
@@ -54,7 +56,12 @@
     } catch (error) {
       compiling = Promise.resolve();
     }
-    Promise.race([compiling, new Promise(resolve => setTimeout(resolve, 15000))]).then(done, done);
+    // Live works near the starting point (박동원's, exhibition 6) set themselves up behind
+    // the loading note too (started below, as soon as the previews exist), instead of
+    // freezing the first steps.
+    const live = livePreload || Promise.resolve();
+    const ready = Promise.all([compiling.catch(() => {}), live.catch(() => {})]);
+    Promise.race([ready, new Promise(resolve => setTimeout(resolve, 15000))]).then(done, done);
   };
   const loader = new T.TextureLoader(manager);
 
@@ -115,26 +122,36 @@
       stonePos = worldPosition.xyz;
       stoneNormal = normalize(mat3(modelMatrix) * objectNormal);
       groundXZ = stonePos.xz;`);
-    let fragment = `varying vec3 stonePos;
+    // WebGL2 has textureGrad; on WebGL1 the ground keeps blending all three projections.
+    let fragment = (renderer.capabilities.isWebGL2 ? '#define STONE_GRAD\n' : '') + `varying vec3 stonePos;
 varying vec3 stoneNormal;
 varying vec2 groundXZ;
-vec4 stoneCoat(vec2 p){
+#ifdef STONE_GRAD
+// Sampled with explicit gradients so it can sit inside a branch: a projection whose
+// weight is nil is skipped outright (on open ground two of the three).
+#define STONE_TEX(uv, s) textureGrad(map, uv, dx*(s), dy*(s))
+#else
+#define STONE_TEX(uv, s) texture2D(map, uv)
+#endif
+vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   vec2 grid = p / vec2(2.4,1.24);
   float row = floor(grid.y);
   grid.x += mod(row,2.)*.5;
   vec2 stone = floor(grid);
   float seed = fract(sin(dot(stone,vec2(41.31,27.17)))*1837.853);
   vec2 uv = p*.94 + seed*10.;
-  vec3 grains = texture2D(map,uv).rgb;
-  float pockets = texture2D(map,p*.034+vec2(2.12,4.78)).g;
-  float chips = texture2D(map,p*.18+vec2(.37,1.16)).g;
+  vec3 grains = STONE_TEX(uv, .94).rgb;
+  float pockets = STONE_TEX(p*.034+vec2(2.12,4.78), .034).g;
+  float chips = STONE_TEX(p*.18+vec2(.37,1.16), .18).g;
   float relief = .042*pockets + .018*chips + .004*grains.g;
   grains *= .70 + seed*.16 + pockets*.46 + chips*.19;
   grains *= mix(vec3(.96,.99,1.02),vec3(1.035,1.,.955),seed);
   vec2 edge = .5 - abs(fract(grid)-.5);
   vec2 metres = edge * vec2(2.4,1.24);
   float seam = min(metres.x,metres.y);
-  float aa = clamp(fwidth(seam),.0006,.065);
+  // fwidth(seam), from the gradients passed in: the seam runs along whichever axis is nearer.
+  vec2 footprint = abs(dx) + abs(dy);
+  float aa = clamp(metres.x < metres.y ? footprint.x : footprint.y,.0006,.065);
   float cut = 1.-smoothstep(.0015-aa,.0045+aa,seam);
   float bevel = 1.-smoothstep(.004-aa,.011+aa,seam);
   float fade = 1.-smoothstep(.012,.08,aa);
@@ -146,7 +163,17 @@ vec4 stoneCoat(vec2 p){
       vec3 axis = abs(normalize(stoneNormal));
       axis = pow(axis, vec3(4.0));
       axis /= max(axis.x + axis.y + axis.z, 0.0001);
-      vec4 coat = stoneCoat(stonePos.yz) * axis.x + stoneCoat(stonePos.xz) * axis.y + stoneCoat(stonePos.xy) * axis.z;
+      vec3 stoneDx = dFdx(stonePos), stoneDy = dFdy(stonePos);
+    #ifdef STONE_GRAD
+      // Only the projections that show: on open ground just the top one, 3 lookups instead of 9.
+      vec4 coat = vec4(0.0); float used = 0.0;
+      if(axis.x > .015){ coat += stoneCoat(stonePos.yz, stoneDx.yz, stoneDy.yz) * axis.x; used += axis.x; }
+      if(axis.y > .015){ coat += stoneCoat(stonePos.xz, stoneDx.xz, stoneDy.xz) * axis.y; used += axis.y; }
+      if(axis.z > .015){ coat += stoneCoat(stonePos.xy, stoneDx.xy, stoneDy.xy) * axis.z; used += axis.z; }
+      coat /= max(used, .0001);
+    #else
+      vec4 coat = stoneCoat(stonePos.yz, stoneDx.yz, stoneDy.yz) * axis.x + stoneCoat(stonePos.xz, stoneDx.xz, stoneDy.xz) * axis.y + stoneCoat(stonePos.xy, stoneDx.xy, stoneDy.xy) * axis.z;
+    #endif
       vec3 grains = coat.rgb;
       float relief = coat.a;
       diffuseColor.rgb *= grains;
@@ -256,6 +283,8 @@ vec4 stoneCoat(vec2 p){
   sampleGround = exhibition.sample;
   scene.add(exhibition.group);
   previews = window.StudioPreview.create({T, scene, camera, canvas, renderer, mounts: exhibition.mounts});
+  // Begin now, alongside the textures, so it overlaps the rest of the loading.
+  livePreload = previews.preloadNear?.(exhibition.spawn.x, exhibition.spawn.z) || null;
   if (sceneReady) previews.arm();
   const sun = new T.DirectionalLight(0xfff0d9, 1.6);
   scene.add(sun, sun.target);
@@ -1596,8 +1625,9 @@ vec4 stoneCoat(vec2 p){
     const median=frameLog[frameLog.length>>1];
     frameLog.length=0; tuneAt=now+1000;
     let next=pixelRatio;
-    if(median>21){
-      next=Math.max(pixelFloor,pixelRatio*(median>32?.8:.9));
+    // Step down as soon as frames run past one 60 Hz frame (18 ms), not only below 48 fps.
+    if(median>18){
+      next=Math.max(pixelFloor,pixelRatio*(median>28?.8:.9));
       slowRatio=pixelRatio; slowUntil=now+30000; settledAt=now;
     }else if(median<17.6&&now-settledAt>6000&&pixelRatio<pixelCeiling){
       const cap=now<slowUntil?slowRatio-.1:pixelCeiling;

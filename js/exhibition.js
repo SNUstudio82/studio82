@@ -77,29 +77,32 @@
     }
     // The two lake profiles used to switch on one row at z = 0, leaving a cliff
     // across the waist. A shallow shelf there keeps the granite on its flat grain.
+    const shelfSpan = 14;
+    const shelfNorth = edges(shelfSpan), shelfSouth = edges(-shelfSpan);
     function landform(x, z, bounds) {
       const natural = shoreHeight(x, z, bounds, z >= 0);
-      const span = 14;
-      const yN = shoreHeight(x, span, edges(span), true);
-      const yS = shoreHeight(x, -span, edges(-span), false);
-      const u = T.MathUtils.smoothstep(z, -span, span);
+      const absX = Math.abs(x), absZ = Math.abs(z);
+      if (absZ >= shelfSpan || absX >= 48) return natural;
+      const yN = shoreHeight(x, shelfSpan, shelfNorth, true);
+      const yS = shoreHeight(x, -shelfSpan, shelfSouth, false);
+      const u = T.MathUtils.smoothstep(z, -shelfSpan, shelfSpan);
       const shelf = mix(yS, yN, u);
-      const reach = 1 - T.MathUtils.smoothstep(Math.abs(x), 28, 48);
-      const mid = 1 - T.MathUtils.smoothstep(Math.abs(z), span - 6, span);
+      const reach = 1 - T.MathUtils.smoothstep(absX, 28, 48);
+      const mid = 1 - T.MathUtils.smoothstep(absZ, shelfSpan - 6, shelfSpan);
       return mix(natural, shelf, reach * mid);
     }
-    const pads = SITES.map(([sx, sz, id]) => ({sx, sz, id, y: landform(sx, sz, edges(sz))}));
-    const padCore = 11, padReach = 24;
+    const pads = SITES.filter(([, , id]) => id !== 7).map(([sx, sz, id]) => ({
+      sx, sz, y: landform(sx, sz, edges(sz)), core: id === 11 ? 42 : 11, reach: id === 11 ? 64 : 24
+    }));
     function settle(x, z, y) {
       let best = 0, target = y;
-      for (let i = 0; i < pads.length; i++) {
-        const core = pads[i].id === 11 ? 42 : padCore;
-        const reach = pads[i].id === 11 ? 64 : padReach;
-        if (pads[i].id === 7) continue;
-        const d = Math.hypot(x - pads[i].sx, z - pads[i].sz);
+      for (const {sx, sz, core, reach, y: padY} of pads) {
+        const dx = x - sx, dz = z - sz;
+        if (Math.abs(dx) >= reach || Math.abs(dz) >= reach) continue;
+        const d = Math.hypot(dx, dz);
         if (d >= reach) continue;
         const w = d <= core ? 1 : 1 - smooth(core, reach, d);
-        if (w > best) { best = w; target = pads[i].y; }
+        if (w > best) { best = w; target = padY; }
       }
       return best ? mix(y, target, best * 0.84) : y;
     }
@@ -375,7 +378,12 @@
       description: '〈잔물결의 기록〉은 지나간 시간이 사물의 표면에 어떻게 남아 있는지 살펴보는 작업이다. 물 위에 떠 있는 이미지들은 작가가 매일 같은 길을 걸으며 수집한 장면에서 출발한다. 비에 젖은 보도블록, 창문에 겹쳐진 나뭇가지, 누군가 놓고 간 컵처럼 쉽게 지나칠 수 있는 풍경을 천천히 바라보고, 그 안의 선과 색을 분리해 새로운 움직임으로 연결했다. 관람자가 가까이 다가가면 멈춰 있던 장면에 작은 변화가 생긴다. 이미지는 흐려지거나 서로 포개지고, 짧은 소리는 물결처럼 번졌다가 사라진다. 같은 위치로 돌아와도 이전과 똑같은 장면을 만날 수는 없다. 이 작업에서 물은 이미지를 담는 배경이자 기억이 변하는 속도를 보여주는 표면이다. 관람자는 정해진 순서 없이 공간을 걸으며 자신이 머문 시간만큼 서로 다른 풍경을 만나게 된다. 잠시 멈춰 서거나 방향을 바꾸는 사소한 선택도 작품의 일부가 된다. 그렇게 모인 움직임은 기록으로 고정되지 않은 채, 다음 관람자가 들어올 때까지 조용히 이어진다.'
     };
     // Example: 4: {bio: '작가 소개', description: '작품 설명'} (80 / 500 characters including spaces).
-    const workCopy = {};
+    const workCopy = {
+      6: {
+        bio: '이시은은 충분히 발달한 기술이 마법처럼 보이는 순간, 그 이면에서 흐려지는 인간의 위치에 주목한다.',
+        description: '〈Paint by Numbers〉는 길찾기 앱의 경로 안내 데이터를 네모로직 형식으로 시각화한 작업이다. 목적지는 사용자가 입력하지만 경로는 시스템이 계산하고, 사람은 그 안내에 따라 움직인다. 작업은 이 관계를 숫자가 그림을 결정하는 네모로직의 구조로 옮긴다. 안내 문장은 거리에 따라 칸으로 변환되며, 각 칸의 모양은 마지막 명령 이후 경과한 시간으로 정해진다. 칸은 순서대로 놓이는데, 명령 직후의 칸은 바로 옆에, 경과 시간이 긴 칸은 더 멀리 놓인다. 그 결과 안내가 잦은 구간은 밀집되고, 안내가 없는 구간은 흩어진다. 배치는 경로 데이터에 의해 결정되므로, 같은 경로는 항상 같은 이미지를 만든다.'
+      }
+    };
     const labelReady = Promise.all([
       document.fonts.load('500 28px Pretendard'),
       document.fonts.load('700 72px Pretendard')

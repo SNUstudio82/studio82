@@ -43,6 +43,7 @@
         depthWrite: true,
         alphaTest: media ? 0.02 : 0,
         toneMapped: !media,
+        forceSinglePass: true,
         side: T.DoubleSide
       });
     }
@@ -59,7 +60,7 @@
         ((u0 + u1) / 2 - 0.5) * width, (0.5 - (v0 + v1) / 2) * height, (u1 - u0) / 2 * width, (v1 - v0) / 2 * height));
       while (cards.length < 4) cards.push(new T.Vector4(0, 0, 0, 0));
       const material = new T.ShaderMaterial({
-        transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false,
+        transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false, forceSinglePass: true,
         uniforms: {cards: {value: cards}, count: {value: Math.min(4, spec.cards.length)}, radius: {value: spec.radius || 0.1}},
         vertexShader: `varying vec2 vPos;
           void main(){vPos=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
@@ -162,6 +163,7 @@
                 depthWrite: true,
                 alphaTest: 0.02,
                 toneMapped: false,
+                forceSinglePass: true,
                 side: T.DoubleSide
               })
             );
@@ -447,8 +449,9 @@
       const audible = play && high && root.STUDIO_AUDIBLE !== false && navigator.userActivation?.hasBeenActive !== false;
       state.level = audible ? state.level + (proximityGain(item) - state.level) * 0.12 : 0;
       if (state.level < 0.001) state.level = 0;
-      video.volume = state.level;
-      video.muted = state.level === 0;
+      if (video.volume !== state.level) video.volume = state.level;
+      const muted = state.level === 0;
+      if (video.muted !== muted) video.muted = muted;
       if (play && state.framed && item.material.map !== state.texture) {
         item.showingVideo = true;
         item.material.map = state.texture;
@@ -456,10 +459,10 @@
       }
     }
 
-    function projectedPixels(item, camera, viewHeight) {
+    function projectedPixels(item, camera, focalPixels) {
       const height = item.mesh.userData.height || (item.mesh.geometry?.parameters?.height || 0.9) * item.mesh.scale.y;
       const dist = Math.max(0.8, camera.position.distanceTo(item.group.position));
-      return height / (2 * Math.tan(camera.fov * Math.PI / 360) * dist) * viewHeight;
+      return height * focalPixels / dist;
     }
 
     function nearestItem() {
@@ -506,9 +509,10 @@
       },
       // The work whose video is on screen right now, if it carries a sky timeline.
       playback() {
-        const player = [...players.values()].find(state => state.wanted && state.item.work.sky);
-        if (!player) return null;
-        return {work:player.item.work, time:player.video.currentTime, duration:player.video.duration, dist:player.item.dist};
+        for (const {wanted, item, video} of players.values()) {
+          if (wanted && item.work.sky) return {work:item.work, time:video.currentTime, duration:video.duration, dist:item.dist};
+        }
+        return null;
       },
       press(clientX, clientY) {
         const rect = opts.canvas.getBoundingClientRect();
@@ -533,7 +537,8 @@
           x: engaged.work.x,
           z: engaged.work.z,
           lookX: engaged.group.position.x,
-          lookZ: engaged.group.position.z
+          lookZ: engaged.group.position.z,
+          link: hits[0]?.object === engaged.mesh ? engaged.work.link : null
         };
       },
       arm() {
@@ -547,14 +552,18 @@
           return;
         }
         const viewHeight = opts.canvas.clientHeight || 1;
+        const focalPixels = viewHeight / (2 * Math.tan(camera.fov * Math.PI / 360));
         camera.updateMatrixWorld();
         viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
         frustum.setFromProjectionMatrix(viewProjection);
         for (const item of items) {
           item.dist = Math.hypot(item.work.x - location.x, item.work.z - location.z);
-          item.pixels = projectedPixels(item, camera, viewHeight);
-          item.group.updateMatrixWorld(true);
-          const inView = item.plate && item.pixels >= 8 && frustum.intersectsObject(item.mesh);
+          item.pixels = projectedPixels(item, camera, focalPixels);
+          let inView = false;
+          if (item.plate && item.pixels >= 8) {
+            item.mesh.updateWorldMatrix(true, false);
+            inView = frustum.intersectsObject(item.mesh);
+          }
           if (inView) item.lastVisible = now;
           item.visible = inView || now - item.lastVisible < 350;
         }

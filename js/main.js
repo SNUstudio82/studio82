@@ -82,7 +82,7 @@
       // A work's light box can take over the sky: bottom = horizon, top = zenith.
       duskLow:{value:new T.Vector3()}, duskMid:{value:new T.Vector3()}, duskHigh:{value:new T.Vector3()},
       duskAmount:{value:0}},
-    vertexShader:`varying vec3 ray; void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+    vertexShader:`varying vec3 ray; void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);gl_Position.z=gl_Position.w;}`,
     fragmentShader:`uniform sampler2D skyMap; uniform vec3 hazeColor; varying vec3 ray;
       uniform vec3 duskLow; uniform vec3 duskMid; uniform vec3 duskHigh; uniform float duskAmount;
       void main(){vec3 d=normalize(ray);float u=atan(d.x,-d.z)/6.2831853+0.5;
@@ -97,7 +97,8 @@
       float haze=0.94*(1.0-smoothstep(0.015,0.245,d.y));
       gl_FragColor=vec4(mix(skyColor,hazeColor,haze),1.0);}`
   }));
-  sky.renderOrder = -2; scene.add(sky);
+  // Draw the sky after opaque geometry so depth testing skips the covered sky pixels.
+  sky.renderOrder = 10; scene.add(sky);
 
   const granite = loader.load(asset('granite.jpg'));
   granite.wrapS = granite.wrapT = T.RepeatWrapping;
@@ -1207,7 +1208,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
         if(Math.min(nearPiece,nearSite)>16){
           const floor=groundAt(work.x,work.z);
           if(Number.isFinite(floor)) flyTo(work.x, work.z, false, false);
-        }
+        }else if(work.link) window.open(work.link,'_blank','noopener,noreferrer');
       }
     }
   });
@@ -1786,13 +1787,10 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       pose();
     }
     view(elapsed);if(now-lastUI>110){updateHUD();lastUI=now;}
-    if(sceneReady && !introArmed){introArmed=true; exhibition.armIntro(now);}
+    if(sceneReady && !introArmed){introArmed=true; exhibition.armIntro(now); canvas.classList.add('ready');}
     exhibition.sync(now, location.x, location.z, eight.position.y, camera, held.size>0 || pointerKeys.size>0 || !!drag, document.hidden);
     previews.update(now, elapsed, location, velocity, camera, document.hidden);
     updateDusk(elapsed);
-    if(sceneReady){
-      renderer.render(scene,camera);
-      canvas.classList.add('ready');
-    }
+    if(sceneReady) renderer.render(scene,camera);
   });
 })();

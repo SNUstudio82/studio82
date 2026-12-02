@@ -160,8 +160,16 @@
     const bubbleLifeAttr = new Float32Array(BUBBLE_CAP);
     const bubbleTintAttr = new Float32Array(BUBBLE_CAP * 3);
     const bubbleGeom = new T.SphereGeometry(1, 10, 8);
-    bubbleGeom.setAttribute('aLife', new T.InstancedBufferAttribute(bubbleLifeAttr, 1));
-    bubbleGeom.setAttribute('aTint', new T.InstancedBufferAttribute(bubbleTintAttr, 3));
+    const bubbleLifeBuffer = new T.InstancedBufferAttribute(bubbleLifeAttr, 1).setUsage(T.DynamicDrawUsage);
+    const bubbleTintBuffer = new T.InstancedBufferAttribute(bubbleTintAttr, 3).setUsage(T.DynamicDrawUsage);
+    bubbleGeom.setAttribute('aLife', bubbleLifeBuffer);
+    bubbleGeom.setAttribute('aTint', bubbleTintBuffer);
+
+    function uploadPrefix(buffer, count) {
+      buffer.clearUpdateRanges();
+      buffer.addUpdateRange(0, count * buffer.itemSize);
+      buffer.needsUpdate = true;
+    }
     const bubbleMat = new T.ShaderMaterial({
       transparent: true, depthWrite: false, toneMapped: false, fog: false,
       blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor,
@@ -199,6 +207,7 @@
         }`
     });
     const bubbleMesh = new T.InstancedMesh(bubbleGeom, bubbleMat, BUBBLE_CAP);
+    bubbleMesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
     bubbleMesh.name = 'ending-bubbles';
     bubbleMesh.frustumCulled = false;
     bubbleMesh.renderOrder = 3;
@@ -293,9 +302,9 @@
       }
       bubbleMesh.count = visible;
       if (visible) {
-        bubbleMesh.instanceMatrix.needsUpdate = true;
-        bubbleGeom.attributes.aLife.needsUpdate = true;
-        bubbleGeom.attributes.aTint.needsUpdate = true;
+        uploadPrefix(bubbleMesh.instanceMatrix, visible);
+        uploadPrefix(bubbleLifeBuffer, visible);
+        uploadPrefix(bubbleTintBuffer, visible);
       }
     }
 
@@ -597,12 +606,17 @@
     const wakeColours = new Float32Array(WAKE_SPAN * 18);
     const wakeAlphas = new Float32Array(WAKE_SPAN * 6);
     const wakeSides = new Float32Array(WAKE_SPAN * 6);
-    const wakeIndices = new Uint32Array(WAKE_SPAN * 18);
+    // The ribbon adds vertices in left/right pairs and never exceeds 14,400 vertices.
+    for (let i = 0; i < wakeSides.length; i += 2) {
+      wakeSides[i] = -1;
+      wakeSides[i + 1] = 1;
+    }
+    const wakeIndices = new Uint16Array(WAKE_SPAN * 18);
     const wakeGeometry = new T.BufferGeometry();
     wakeGeometry.setAttribute('position', new T.BufferAttribute(wakePositions, 3).setUsage(T.DynamicDrawUsage));
     wakeGeometry.setAttribute('inkColour', new T.BufferAttribute(wakeColours, 3).setUsage(T.DynamicDrawUsage));
     wakeGeometry.setAttribute('inkAlpha', new T.BufferAttribute(wakeAlphas, 1).setUsage(T.DynamicDrawUsage));
-    wakeGeometry.setAttribute('inkSide', new T.BufferAttribute(wakeSides, 1).setUsage(T.DynamicDrawUsage));
+    wakeGeometry.setAttribute('inkSide', new T.BufferAttribute(wakeSides, 1));
     wakeGeometry.setIndex(new T.BufferAttribute(wakeIndices, 1).setUsage(T.DynamicDrawUsage));
     wakeGeometry.setDrawRange(0, 0);
     const wakeMaterial = new T.ShaderMaterial({
@@ -1692,16 +1706,14 @@ vec3 articulateSea(vec3 original){
     }
 
     function drawWake(time) {
-      const drop = [];
       for (const [id, list] of traces) {
         let kept = 0;
         for (let i = 0; i < list.length; i++) {
           if (time - list[i].t <= 9.4) list[kept++] = list[i];
         }
         list.length = kept;
-        if (!kept) drop.push(id);
+        if (!kept) traces.delete(id);
       }
-      for (const id of drop) traces.delete(id);
       if (!traces.size) {
         if (wakeMesh.visible) { wakeMesh.visible = false; wakeGeometry.setDrawRange(0, 0); }
         return;
@@ -1745,7 +1757,7 @@ vec3 articulateSea(vec3 original){
               const half = (0.014 + swell * 0.046) * fadeIn * fadeOut;
               wakeColour.set(p1.palette[0]);
               if (p1.palette[2]) wakeColour.lerp(wakeEdge.set(p1.palette[2]), swell * 0.7);
-              for (const side of [-1, 1]) {
+              for (let side = -1; side <= 1; side += 2) {
                 const offset = side * half, k = vertex * 3;
                 wakePositions[k] = x + nx * offset;
                 wakePositions[k + 1] = y;
@@ -1754,7 +1766,6 @@ vec3 articulateSea(vec3 original){
                 wakeColours[k + 1] = wakeColour.g;
                 wakeColours[k + 2] = wakeColour.b;
                 wakeAlphas[vertex] = fadeIn * fadeOut * 0.4;
-                wakeSides[vertex] = side;
                 vertex++;
               }
               if (previous >= 0 && index + 6 <= wakeIndices.length) {
@@ -1772,12 +1783,13 @@ vec3 articulateSea(vec3 original){
         }
       }
       wakeGeometry.setDrawRange(0, index);
-      wakeGeometry.attributes.position.needsUpdate = true;
-      wakeGeometry.attributes.inkColour.needsUpdate = true;
-      wakeGeometry.attributes.inkAlpha.needsUpdate = true;
-      wakeGeometry.attributes.inkSide.needsUpdate = true;
-      wakeGeometry.index.needsUpdate = true;
       wakeMesh.visible = index > 0;
+      if (index > 0) {
+        uploadPrefix(wakeGeometry.attributes.position, vertex);
+        uploadPrefix(wakeGeometry.attributes.inkColour, vertex);
+        uploadPrefix(wakeGeometry.attributes.inkAlpha, vertex);
+        uploadPrefix(wakeGeometry.index, index);
+      }
     }
 
     function rememberPalette(index) {

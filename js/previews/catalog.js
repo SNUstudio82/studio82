@@ -28,9 +28,8 @@
     //   참고 이미지·작품 정보 원본은 assets/박주찬/.
     4: {poster: 'work-04-unravel.png', width: 3.6,
       piece: {model: 'work-04-unravel.glb', size: 1.7, at: [-3.2, 1.9, 0.5]}},
-    // 박동원 〈소리 매듭〉(10번, 북쪽 왼편): 검은 바탕 위 흰 유리관 매듭 하나. 소리 A → B → C 를 5초씩 15초 주기로 반복하며 매듭이 바뀝니다.
-    //   video : 영상으로 전시 (작가와 협의). 원본 1080p 를 960×540 으로 다시 인코딩, 소리 포함 (원본은 assets/박동원/).
-    //   poster: 대표이미지에 양옆 검은 여백을 붙여 16:9 로 맞춘 것 (원본 3:2 는 assets/박동원/대표이미지.png).
+    // 박동원 〈소리 매듭〉(10번, 북쪽 왼편): 새 20초 영상과 같은 영상에서 뽑은 포스터.
+    // 960×540 재생본은 원본 소리를 사용합니다. 제출 원본은 assets/박동원/에 있습니다.
     10: {poster: 'work-10-soundknot.jpg', video: 'work-10-soundknot.mp4', aspect: 16 / 9, width: 5.2},
     // 권지영 〈그날의 일몰〉: 해가 걸린 서북쪽 하늘을 등지고 선 노을빛 라이트박스.
     // sky: 영상 초에 맞춘 빛 상자 색 [영상 초, 아래, 가운데, 위] (권지영 제공 · 영상 화면에서 읽은 색).
@@ -64,6 +63,9 @@
     5: {poster: 'work-05-coffee-trace.png', video: 'work-05-coffee-trace.webm', aspect: 3.2, width: 10.4, foot: 0.9, labelLift: 4.4, videoFlipX: false,
       overlay: {image: '손예서_메인이미지.svg', scale: 1.9, lift: 2.0, opacity: 0.98, square: true},
       glass: {cards: [[0.0093, 0.0297, 0.3027, 0.9688], [0.3530, 0.0297, 0.6465, 0.9688], [0.6968, 0.0297, 0.9902, 0.9688]], radius: 0.11}},
+    // 이시은 〈Paint by Numbers〉: 가까이서 네모로직의 작은 숫자까지 보이도록 원본 폭을 사용합니다.
+    6: {poster: '이시은/이시은 프리뷰.png', aspect: 1600 / 1300, posterWidth: 1600,
+      link: 'https://www.instagram.com/leeesieun/'},
     7: {poster: 'work-07-ending-poster.png', video: 'work-07-ending.webm', aspect: 16 / 9}
   };
 
@@ -115,6 +117,7 @@
         square: entry.overlay.square !== false
       } : null,
       media,
+      link: entry?.link || null,
       previewVideo: url(PREVIEW_VIDEO[mount.id]),
       model: sculpture ? (root.studioAssets?.['wood&steel.glb'] || './assets/wood%26steel.glb') : null,
       x: mount.x,
@@ -122,7 +125,7 @@
       y: mount.y,
       tiers: {
         low: media ? {size: POSTER_LOW} : {size: plate ? LOW : 0, bytes: plate ? LOW * LOW * 4 : 4096},
-        high: media ? {size: POSTER_HIGH} : {size: plate ? HIGH : 0, bytes: plate ? HIGH * HIGH * 4 : 16384}
+        high: media ? {size: entry?.posterWidth || POSTER_HIGH} : {size: plate ? HIGH : 0, bytes: plate ? HIGH * HIGH * 4 : 16384}
       }
     };
   }

@@ -173,7 +173,7 @@ export function create() {
     if (!p) return;
     const x = Math.round(p.p[0]), top = Math.round(p.p[1]) - 76;
     ink.fillStyle = '#17191d';
-    ink.font = '400 25px Georgia, "Times New Roman", serif';
+    ink.font = '400 25px Pretendard, sans-serif';
     ink.textAlign = 'center';
     ink.textBaseline = 'middle';
     const n = String(meters[meter].total), d = String(meters[meter].division);

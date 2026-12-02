@@ -1,18 +1,10 @@
-// One quiet preview stands at each work.
-//
-// Distances (world units from the work's site):
-//   far              low-resolution poster or stand-in
-//   < PREPARE        sharp poster; the work's video starts buffering
-//   < PLAY           the video (or animated stand-in) plays
-//   > RELEASE        the video element is torn down
-// Only the focused work (nearest, or the one just clicked) gets a video,
-// so at most one decoder is ever alive no matter how many works have clips.
+// Visible works keep moving. Distant videos use small 384px / 12fps copies;
+// only nearby work uses the original. Offscreen and hidden-tab work pauses.
 (function (root) {
   'use strict';
 
   const api = root.StudioPreview;
   const PLAY = 12;
-  // Default sound distances [starts to be heard, loudest] for any work that makes a sound.
   const HEAR = [PLAY, 4];
   const PREPARE = 30;
   const RELEASE = 40;
@@ -30,7 +22,9 @@
     const pointer = new T.Vector2();
     let started = false;
     let engaged = null;
-    let player = null;
+    const players = new Map();
+    const frustum = new T.Frustum();
+    const viewProjection = new T.Matrix4();
     let lastClipDraw = 0;
 
     // Every plate always carries a map, so swapping pictures never changes
@@ -46,8 +40,8 @@
         color: media ? 0xffffff : 0xd9d3c8,
         transparent: true,
         opacity: media ? 0 : 1,
-        depthWrite: !media,
-        alphaTest: media ? 0.005 : 0,
+        depthWrite: true,
+        alphaTest: media ? 0.02 : 0,
         toneMapped: !media,
         side: T.DoubleSide
       });
@@ -93,8 +87,8 @@
       const glass = new T.Mesh(new T.PlaneGeometry(width + pad * 2, height + pad * 2), material);
       glass.name = 'preview-glass';
       // Just behind the work: the plate is turned half a revolution, so its local +z faces away.
-      glass.position.z = 0.04;
-      glass.renderOrder = 2;
+      glass.position.z = -0.025;
+
       return glass;
     }
 
@@ -102,6 +96,8 @@
       const work = api.describe(mount);
       const group = new T.Group();
       group.name = 'preview-' + work.id;
+      // A mount is part of the world; orbiting the camera cannot move its children.
+      group.rotation.y = work.yaw;
       const afloat = work.y < -0.4;
       group.position.set(
         work.kind === 'model' ? work.x - 3.6 : afloat ? work.x : work.x - 1.55,
@@ -146,9 +142,8 @@
         // Works on the water float high like the lake work (7), clear of their number label.
         foot = work.foot != null ? work.foot : afloat ? 3.05 : 0.45;
         mesh.position.y = plateHeight * 0.5 + foot;
-        // No half-turn here: group.lookAt already points the plate's front (+Z) at the camera,
-        // and turning it again showed every poster and video mirrored from behind.
-        if (work.media) mesh.renderOrder = 3;
+        // The panel keeps its mount's fixed direction in the exhibition.
+
         if (work.glass) mesh.add(glassPanel(work.glass, plateWidth, plateHeight));
         if (work.overlay?.image) {
           textureLoader.load(work.overlay.image, tex => {
@@ -164,7 +159,8 @@
                 map: tex,
                 transparent: true,
                 opacity: Math.max(0, Math.min(1, work.overlay.opacity ?? 1)),
-                depthWrite: false,
+                depthWrite: true,
+                alphaTest: 0.02,
                 toneMapped: false,
                 side: T.DoubleSide
               })
@@ -173,7 +169,7 @@
             // Keep the artwork image floating above the piece on world Y, not pasted on the plate.
             const lift = Math.max(0.2, work.overlay.lift ?? 0.8);
             overlay.position.set(0, mesh.position.y + plateHeight * 0.5 + lift, 0);
-            overlay.renderOrder = 5;
+
             group.add(overlay);
           });
         }
@@ -187,15 +183,15 @@
         plate: !!material && work.kind !== 'solid',
         fitted: !!work.aspect,
         dist: Infinity, pixels: 0, tier: null, bound: null, showingVideo: false,
-        live: null, piece: null
+        live: null, piece: null, visible: false, lastVisible: 0, lastLiveFrame: 0
       };
       items.push(item);
       if (work.piece) addPiece(item);
     }
 
     // ---- a 3D piece standing beside the plate (박주찬's cube) ---------
-    // It turns with the plate, so it always stands at the plate's right as seen.
-    // Its animation holds at the first frame until the work's preview plays.
+    // The plate and its sculpture share a fixed world anchor. The sculpture's own
+    // animation runs on the exhibition clock, independent of camera movement.
     function addPiece(item) {
       const spec = item.work.piece;
       const holder = new T.Group();
@@ -252,13 +248,11 @@
       if (piece.holder.visible !== visible) piece.holder.visible = visible;
       if (play) {
         if (!piece.moving) { piece.moving = true; freezePiece(model, false); }
-        piece.mixer.update(dt);
+        piece.mixer.setTime(now * 0.001);
         // A slow float, so it reads as an object held in the air, not a sign.
         model.position.y = Math.sin(now * 0.0011 + piece.bob) * 0.06;
       } else if (piece.moving) {
         piece.moving = false;
-        piece.mixer.setTime(0);
-        model.position.y = 0;
         freezePiece(model, true);
       }
     }
@@ -284,19 +278,24 @@
       }).catch(error => { item.liveFailed = true; console.warn(work.live, error); });
     }
 
+    function proximityGain(item) {
+      const [far, near] = item.work.hear || HEAR;
+      const reach = Math.min(far, PLAY);
+      return 1 - T.MathUtils.smoothstep(item.dist, Math.min(near, reach - 1), reach);
+    }
+
     function driveLive(item, play, now) {
       if (!item.live) {
-        if (!started || item.dist > PREPARE || item.liveFailed) return;
+        if (!started || !play || item.liveFailed) return;
         startLive(item);
         return;
       }
-      const work = item.work;
       const instance = item.live.instance;
       // Failed (or too heavy here): back to the poster, and the work's video takes over if it has one.
       // Walked away: works that can be torn down (박동원's frame) are, and come back fresh.
       const failedNow = instance && instance.failed;
       if (failedNow || (instance && instance.dispose && item.dist > RELEASE && !play)) {
-        if (item.showingVideo) {
+        if (item.material.map === item.live.texture) {
           item.showingVideo = false;
           const asset = item.bound && cache.get(item.bound);
           if (asset && asset.texture) item.material.map = asset.texture;
@@ -310,16 +309,17 @@
         return;
       }
       if (!instance || instance.failed) return;
-      if (item.dist < PREPARE) instance.prepare();
+      if (play || item.dist < PREPARE) instance.prepare();
       const show = play && instance.ready;
       if (show) {
         instance.play();
-        // Same rule as a video's sound: silent where playing starts, loudest up close.
-        const [far, near] = work.hear || HEAR;
-        const reach = Math.min(far, PLAY);
-        const gain = 1 - T.MathUtils.smoothstep(item.dist, Math.min(near, reach - 1), reach);
-        if (instance.frame(now, gain)) item.live.texture.needsUpdate = true;
-        if (!item.showingVideo) {
+        const gain = proximityGain(item);
+        const fps = item.dist < PLAY ? 30 : 12;
+        if (now - item.lastLiveFrame >= 1000 / fps) {
+          item.lastLiveFrame = now;
+          if (instance.frame(now, gain)) item.live.texture.needsUpdate = true;
+        }
+        if (item.material.map !== item.live.texture) {
           item.showingVideo = true;
           item.live.texture.needsUpdate = true;
           item.material.map = item.live.texture;
@@ -328,7 +328,7 @@
         }
       } else {
         instance.pause();
-        if (item.showingVideo) {
+        if (item.material.map === item.live.texture) {
           item.showingVideo = false;
           const asset = item.bound && cache.get(item.bound);
           if (asset && asset.texture) item.material.map = asset.texture;
@@ -380,8 +380,8 @@
       return true;
     }
 
-    // ---- the single video player -------------------------------------
-    function openPlayer(item) {
+    // Each visible clip has one decoder. Small distant sources limit decode/upload cost.
+    function openPlayer(item, high) {
       const video = document.createElement('video');
       video.muted = video.defaultMuted = true;
       video.playsInline = true;
@@ -392,94 +392,67 @@
       const texture = new T.VideoTexture(video);
       texture.colorSpace = T.SRGBColorSpace;
       texture.generateMipmaps = false;
-      texture.minFilter = T.LinearFilter;
-      texture.magFilter = T.LinearFilter;
-      const list = Array.isArray(item.work.media.video) ? item.work.media.video : [item.work.media.video];
-      const clips = list.filter(Boolean);
-      const state = {item, video, texture, ready: false, framed: false, wanted: false, retryAt: 0, failed: false, clips, clipIndex: 0};
-      video.addEventListener('loadeddata', () => { state.ready = true; }, {once: true});
-      video.addEventListener('error', () => { state.failed = true; }, {once: true});
-      // Swap the plate over only once a real frame exists, never a black one.
-      const onFrame = () => { state.framed = true; };
-      if ('requestVideoFrameCallback' in video) video.requestVideoFrameCallback(onFrame);
-      else video.addEventListener('playing', onFrame, {once: true});
-      video.loop = state.clips.length <= 1;
-      if (state.clips.length > 1) {
-        video.addEventListener('ended', () => {
-          if (!player || player !== state || !state.clips.length) return;
-          state.clipIndex = (state.clipIndex + 1) % state.clips.length;
-          state.ready = false;
-          state.framed = false;
-          video.src = state.clips[state.clipIndex];
-          video.load();
-          if (state.wanted) {
-            video.play().catch(() => { state.wanted = false; state.retryAt = performance.now() + 800; });
-          }
-        });
-      }
-      video.src = state.clips[0] || '';
-      video.load();
+      texture.minFilter = texture.magFilter = T.LinearFilter;
+      texture.wrapS = item.work.videoFlipX ? T.RepeatWrapping : T.ClampToEdgeWrapping;
+      texture.repeat.x = item.work.videoFlipX ? -1 : 1;
+      texture.offset.x = item.work.videoFlipX ? 1 : 0;
+      const source = !high && item.work.previewVideo ? item.work.previewVideo : item.work.media.video;
+      const clips = (Array.isArray(source) ? source : [source]).filter(Boolean);
+      const state = {item, video, texture, high, ready:false, framed:false, wanted:false,
+        retryAt:0, failed:false, level:0, clips, clipIndex:(item.clipIndex || 0) % clips.length};
+      video.addEventListener('loadedmetadata', () => {
+        if (item.clipTime && Number.isFinite(video.duration)) video.currentTime = Math.min(item.clipTime, Math.max(0, video.duration - 0.05));
+      });
+      video.addEventListener('loadeddata', () => { state.ready = state.framed = true; });
+      video.addEventListener('error', () => { state.failed = true; });
+      video.loop = clips.length <= 1;
+      video.addEventListener('ended', () => {
+        if (clips.length < 2) return;
+        state.clipIndex = (state.clipIndex + 1) % clips.length;
+        item.clipTime = 0; state.ready = state.framed = state.wanted = false;
+        video.src = clips[state.clipIndex]; video.load();
+      });
+      video.src = clips[state.clipIndex]; video.load();
+      players.set(item.work.id, state);
       return state;
     }
-
-    function closePlayer() {
-      if (!player) return;
-      const {item, video, texture} = player;
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
-      texture.dispose();
-      if (item.showingVideo) {
+    function closePlayer(state) {
+      if (!state) return;
+      const {item, video, texture} = state;
+      item.clipTime = video.currentTime; item.clipIndex = state.clipIndex;
+      video.pause(); video.removeAttribute('src'); video.load();
+      if (item.material.map === texture) {
         item.showingVideo = false;
         const asset = item.bound && cache.get(item.bound);
-        if (asset && asset.texture) item.material.map = asset.texture;
-        else resetPlate(item);
+        if (asset?.texture) item.material.map = asset.texture; else resetPlate(item);
       }
-      player = null;
+      texture.dispose(); players.delete(item.work.id);
     }
-
-    function drivePlayer(item, play) {
-      if (!player || player.item !== item || player.failed) return;
-      const video = player.video;
+    function drivePlayer(item, play, high) {
+      let state = players.get(item.work.id);
+      if (state?.failed) {
+        item.videoFailed = true; closePlayer(state); return;
+      }
+      if (state && high !== state.high && play) { closePlayer(state); state = null; }
+      if (!state && play && started && !item.videoFailed) state = openPlayer(item, high);
+      if (!state) return;
+      const video = state.video;
       if (!play) {
-        player.wanted = false;
+        state.wanted = false;
         if (!video.paused) video.pause();
-      } else if (player.ready && !player.wanted && performance.now() >= player.retryAt) {
-        player.wanted = true;
-        video.play().catch(() => { if (player) { player.wanted = false; player.retryAt = performance.now() + 2000; } });
+      } else if (state.ready && !state.wanted && performance.now() >= state.retryAt) {
+        state.wanted = true;
+        video.play().catch(() => { state.wanted = false; state.retryAt = performance.now() + 2000; });
       }
-      // Every video is heard from where it stands: louder up close, fading out as you walk
-      // away (videos without a sound track simply stay silent). Silent with the site's sound
-      // off, and only after the visitor has touched the page (unmuting before that makes the
-      // browser stop the video). The fade ends where the video stops playing, so the sound
-      // never cuts off mid-volume, and it eases so a step never jumps the level.
-      {
-        const allowed = play && window.STUDIO_AUDIBLE !== false && navigator.userActivation?.hasBeenActive !== false;
-        const [far, near] = item.work.hear || HEAR;
-        const reach = Math.min(far, PLAY);
-        const target = allowed ? 1 - T.MathUtils.smoothstep(item.dist, Math.min(near, reach - 1), reach) : 0;
-        player.level = (player.level || 0) + (target - (player.level || 0)) * 0.12;
-        if (target === 0 && player.level < 0.005) player.level = 0;
-        if (player.level > 0.001) {
-          if (video.muted) video.muted = false;
-          video.volume = Math.min(1, player.level);
-        } else if (!video.muted) video.muted = true;
-      }
-      const show = play && player.framed;
-      if (show && !item.showingVideo) {
+      const audible = play && high && root.STUDIO_AUDIBLE !== false && navigator.userActivation?.hasBeenActive !== false;
+      state.level = audible ? state.level + (proximityGain(item) - state.level) * 0.12 : 0;
+      if (state.level < 0.001) state.level = 0;
+      video.volume = state.level;
+      video.muted = state.level === 0;
+      if (play && state.framed && item.material.map !== state.texture) {
         item.showingVideo = true;
-        // Keep posters untouched; mirror only the playing video on selected works.
-        player.texture.wrapS = item.work.videoFlipX ? T.RepeatWrapping : T.ClampToEdgeWrapping;
-        player.texture.repeat.x = item.work.videoFlipX ? -1 : 1;
-        player.texture.offset.x = item.work.videoFlipX ? 1 : 0;
-        player.texture.needsUpdate = true;
-        item.material.map = player.texture;
-        item.material.color.set(0xffffff);
-        item.material.opacity = 1;
-      } else if (!show && item.showingVideo) {
-        item.showingVideo = false;
-        const asset = item.bound && cache.get(item.bound);
-        if (asset && asset.texture) item.material.map = asset.texture;
+        item.material.map = state.texture;
+        item.material.color.set(0xffffff); item.material.opacity = 1;
       }
     }
 
@@ -513,6 +486,10 @@
 
     return {
       cache,
+      pause() {
+        for (const state of players.values()) { state.video.pause(); state.wanted = false; }
+        for (const item of items) item.live?.instance?.pause();
+      },
       warmGroup,
       focus() { return (engaged || nearestItem())?.work.id || 0; },
       // While the loading note is still up: start the live works within reach of the
@@ -529,9 +506,9 @@
       },
       // The work whose video is on screen right now, if it carries a sky timeline.
       playback() {
-        if (!player || !player.item.showingVideo || !player.item.work.sky) return null;
-        const video = player.video;
-        return {work: player.item.work, time: video.currentTime, duration: video.duration, dist: player.item.dist};
+        const player = [...players.values()].find(state => state.wanted && state.item.work.sky);
+        if (!player) return null;
+        return {work:player.item.work, time:player.video.currentTime, duration:player.video.duration, dist:player.item.dist};
       },
       press(clientX, clientY) {
         const rect = opts.canvas.getBoundingClientRect();
@@ -539,7 +516,7 @@
         pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
         pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
         raycaster.setFromCamera(pointer, opts.camera);
-        const hits = raycaster.intersectObjects(items.map(item => item.group), true);
+        const hits = raycaster.intersectObjects([...items.map(item => item.group), ...(opts.labels || [])], true);
         engaged = null;
         if (hits.length) {
           let obj = hits[0].object;
@@ -565,38 +542,34 @@
       },
       update(now, dt, location, velocity, camera, hidden) {
         if (hidden) {
-          if (player && !player.video.paused) player.video.pause();
-          if (player) player.wanted = false;
+          for (const state of players.values()) { state.video.pause(); state.wanted = false; }
           for (const item of items) item.live?.instance?.pause();
           return;
         }
         const viewHeight = opts.canvas.clientHeight || 1;
+        camera.updateMatrixWorld();
+        viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        frustum.setFromProjectionMatrix(viewProjection);
         for (const item of items) {
           item.dist = Math.hypot(item.work.x - location.x, item.work.z - location.z);
           item.pixels = projectedPixels(item, camera, viewHeight);
-          if (item.plate && item.dist < 160) {
-            item.group.lookAt(camera.position.x, item.group.position.y, camera.position.z);
-          }
+          item.group.updateMatrixWorld(true);
+          const inView = item.plate && item.pixels >= 8 && frustum.intersectsObject(item.mesh);
+          if (inView) item.lastVisible = now;
+          item.visible = inView || now - item.lastVisible < 350;
         }
         if (engaged && engaged.dist > RELEASE) engaged = null;
         const focus = engaged || nearestItem();
         const sharp = !!(focus && (focus === engaged || focus.pixels >= SHARP_PIXELS || focus.dist < PREPARE));
 
-        // Keep the one video with the focused work; drop it when that changes.
-        // A player is only replaced when another work actually wants it, so
-        // standing between two works never makes the video flicker in and out.
-        // A live work plays its video only as a stand-in, when its code could not run.
-        const wantsVideo = !!(focus && focus.work.media && focus.work.media.video && started &&
-          (!focus.work.live || focus.liveFailed) &&
-          !focus.videoFailed && (focus === engaged || focus.dist < PREPARE));
-        if (player && player.failed) player.item.videoFailed = true;
-        if (player && (player.failed || player.item.dist > RELEASE || (wantsVideo && player.item !== focus))) closePlayer();
-        if (wantsVideo && !player) player = openPlayer(focus);
+        for (const state of players.values()) {
+          if (!state.item.visible && now - state.item.lastVisible > 15000) closePlayer(state);
+        }
 
         const clipDue = now - lastClipDraw >= 1000 / CLIP_FPS;
         if (clipDue) lastClipDraw = now;
         for (const item of items) {
-          const playing = item === focus && (item.dist < PLAY || item === engaged);
+          const playing = item.visible;
           if (!item.plate) {
             if (playing && item.work.kind === 'solid') item.mesh.rotation.y += dt * 0.7;
             continue;
@@ -607,11 +580,18 @@
             if (item.tier !== tier) bind(item, tier);
             else if (item.bound) cache.touch(item.bound);
           }
-          if (item.work.media && item.work.media.video) drivePlayer(item, playing);
-          if (item.work.live) driveLive(item, playing, now);
+          const liveWanted = playing && !!item.work.live && !item.liveFailed &&
+            (!item.work.media?.video || (item === focus && item.dist < PLAY + 2));
+          if (item.work.live) driveLive(item, liveWanted, now);
+          const liveReady = liveWanted && item.live?.instance?.ready && !item.live.instance.failed;
+          if (item.work.media?.video) {
+            const existing = players.get(item.work.id);
+            const high = item.dist < (existing?.high ? PLAY + 4 : PLAY);
+            drivePlayer(item, playing && !liveReady, high);
+          }
           if (item.work.piece) drivePiece(item, playing, dt, now);
-          if (playing && clipDue && item.work.kind === 'clip' && item.tier === 'high') {
-            const asset = cache.get(item.work.id + ':high');
+          if (playing && clipDue && item.work.kind === 'clip') {
+            const asset = cache.get(item.work.id + ':' + item.tier);
             if (asset && asset.canvas) {
               api.draw(asset.canvas, item.work, now);
               asset.texture.needsUpdate = true;

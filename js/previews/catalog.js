@@ -8,11 +8,9 @@
 //   foot   : 판 아래쪽이 바닥(물 위 전시는 수면)에서 떠 있는 높이 (생략하면 땅 위 0.45, 물 위 3.05)
 //   labelLift : 번호 라벨을 띄울 높이. 넓은 판이 옆 라벨을 가릴 때 판 위로 올립니다.
 //   hear   : [소리가 들리기 시작하는 거리, 가장 크게 들리는 거리]. 생략하면 [12, 4].
-//            소리가 든 영상은 모두 판에 가까울수록 크게, 멀수록 작게 들립니다 (사이트 소리 버튼이 꺼지면 무음).
-//   번호는 1~7, 9~12 (8번 자리는 없음: 관람자가 8).
 //   투명 배경 영상(VP9 알파 webm)과 투명 PNG 포스터도 그대로 쓸 수 있습니다.
 // 등록하지 않은 번호는 지금처럼 임시 그림(image / clip / solid)으로 표시됩니다.
-// 동시에 디코딩되는 영상은 항상 1개뿐이라 11개 전시를 모두 영상으로 채워도 됩니다.
+// 화면 안의 영상은 384px/12fps 미리보기로 계속 재생하고, 가까운 작품만 원본으로 전환합니다.
 (function (root) {
   'use strict';
 
@@ -31,9 +29,7 @@
     4: {poster: 'work-04-unravel.png', width: 3.6,
       piece: {model: 'work-04-unravel.glb', size: 1.7, at: [-3.2, 1.9, 0.5]}},
     // 박동원 〈소리 매듭〉(10번, 북쪽 왼편): 검은 바탕 위 흰 유리관 매듭 하나. 소리 A → B → C 를 5초씩 15초 주기로 반복하며 매듭이 바뀝니다.
-    //   video : 영상으로만 전시 (작가와 협의). 원본 1080p 를 960×540 으로 다시 인코딩, 소리 포함 (원본은 assets/박동원/).
-    //           소리는 판에 다가갈수록 커지고 멀어지면 작아집니다 (hear 생략 → 기본 거리).
-    //           실행 코드 버전(soundknot-live.js)은 남겨 두었고, live: 'soundknot-live.js' 를 다시 적으면 돌아갑니다.
+    //   video : 영상으로 전시 (작가와 협의). 원본 1080p 를 960×540 으로 다시 인코딩, 소리 포함 (원본은 assets/박동원/).
     //   poster: 대표이미지에 양옆 검은 여백을 붙여 16:9 로 맞춘 것 (원본 3:2 는 assets/박동원/대표이미지.png).
     10: {poster: 'work-10-soundknot.jpg', video: 'work-10-soundknot.mp4', aspect: 16 / 9, width: 5.2},
     // 권지영 〈그날의 일몰〉: 해가 걸린 서북쪽 하늘을 등지고 선 노을빛 라이트박스.
@@ -71,6 +67,10 @@
     7: {poster: 'work-07-ending-poster.png', video: 'work-07-ending.webm', aspect: 16 / 9}
   };
 
+  const PREVIEW_VIDEO = {
+    2:'preview-02-sunset.mp4', 3:'preview-03-droplet.mp4',
+    5:'preview-05-coffee-trace.webm', 7:'preview-07-ending.webm', 10:'preview-10-soundknot.mp4'
+  };
   const KINDS = ['image', 'clip', 'solid'];
   const LOW = 40;
   const HIGH = 256;
@@ -95,6 +95,7 @@
     const plate = kind === 'image' || kind === 'clip';
     return {
       id: mount.id,
+      yaw: mount.yaw ?? 0,
       kind,
       aspect: entry?.aspect || null,
       width: entry?.width || null,
@@ -114,6 +115,7 @@
         square: entry.overlay.square !== false
       } : null,
       media,
+      previewVideo: url(PREVIEW_VIDEO[mount.id]),
       model: sculpture ? (root.studioAssets?.['wood&steel.glb'] || './assets/wood%26steel.glb') : null,
       x: mount.x,
       z: mount.z,
@@ -160,7 +162,7 @@
     }
     if (size >= 80) {
       g.fillStyle = '#243036';
-      g.font = `600 ${Math.round(size * 0.14)}px sans-serif`;
+      g.font = `600 ${Math.round(size * 0.14)}px Pretendard, sans-serif`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText(String(work.id), size * 0.5, size * 0.8);

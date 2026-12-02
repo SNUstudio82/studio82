@@ -40,6 +40,8 @@
     const lakeZ = options.lakeZ;
     const lakeR = options.lakeR;
     const waterLevel = options.waterLevel;
+    const depthScale = options.depthScale || 1;
+    const submergedY = y => waterLevel + (y - waterLevel) * depthScale;
     const anchorX = options.anchorX;
     const anchorZ = options.anchorZ;
     const waterUnder = options.waterUnder;
@@ -55,13 +57,14 @@
     const moodMid = new T.Color();
     const rig = new T.Group();
     rig.name = 'ending-lake';
+    rig.position.set(0, 0, lakeZ);
     rig.visible = false;
     group.add(rig);
 
     const shafts = [];
     for (let i = 0; i < 9; i++) {
       const angle = i / 9 * Math.PI * 2 + 0.35;
-      const radius = 0.35 + (i % 4) * 0.62;
+      const radius = lakeR * (0.12 + (i % 4) * 0.13);
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
       const top = 0.14 + (i % 3) * 0.04;
@@ -71,8 +74,8 @@
       geometry.setAttribute('position', new T.Float32BufferAttribute([
         x - top, waterLevel - 0.05, z,
         x + top, waterLevel - 0.05, z,
-        x + drift - bottom, -5.2, z - drift,
-        x + drift + bottom, -5.2, z + drift
+        x + drift - bottom, submergedY(-5.2), z - drift,
+        x + drift + bottom, submergedY(-5.2), z + drift
       ], 3));
       geometry.setAttribute('uv', new T.Float32BufferAttribute([0, 1, 1, 1, 0, 0, 1, 0], 2));
       geometry.setIndex([0, 2, 1, 1, 2, 3]);
@@ -112,18 +115,18 @@
       shafts.push(shaft);
     }
 
-    const spot = new T.SpotLight(0xfff3dc, 0, 16, 0.62, 0.55, 1.4);
-    spot.position.set(0, waterLevel - 0.12, 0);
-    spot.target.position.set(0, -4.8, 0);
+    const spot = new T.SpotLight(0xfff3dc, 0, 16 * depthScale, 0.62, 0.55, 1.4);
+    spot.position.set(0, waterLevel - 0.12, lakeZ);
+    spot.target.position.set(0, submergedY(-4.8), lakeZ);
     group.add(spot, spot.target);
 
     const dustCount = 160;
     const dust = new Float32Array(dustCount * 3);
     for (let i = 0; i < dustCount; i++) {
       const a = i * 2.399;
-      const r = 0.4 + (i % 10) * 0.42;
+      const r = lakeR * (0.08 + (i % 10) * 0.06);
       dust[i * 3] = Math.cos(a) * r;
-      dust[i * 3 + 1] = waterLevel - 0.4 - (i % 12) * 0.32;
+      dust[i * 3 + 1] = waterLevel - (0.4 + (i % 12) * 0.32) * depthScale;
       dust[i * 3 + 2] = Math.sin(a) * r;
     }
     const dustGeometry = new T.BufferGeometry();
@@ -1425,7 +1428,7 @@ vec3 articulateSea(vec3 original){
         const angle = gid * 2.399;
         const radius = 5.2 + (gid % 4) * 1.35;
         school = {
-          center: new T.Vector3(Math.cos(angle) * radius, -2.4 - (gid % 5) * 1.05, lakeZ + Math.sin(angle) * radius),
+          center: new T.Vector3(Math.cos(angle) * radius, submergedY(-2.4 - (gid % 5) * 1.05), lakeZ + Math.sin(angle) * radius),
           goal: new T.Vector3(), velocity: new T.Vector3(), speed: 0.22 + (gid % 4) * 0.04
         };
         school.goal.copy(school.center);
@@ -1511,14 +1514,14 @@ vec3 articulateSea(vec3 original){
         goal.x = dx / dist * limit;
         goal.z = lakeZ + dz / dist * limit;
       }
-      goal.y = Math.min(waterLevel - 0.5, Math.max(-5.2, goal.y));
+      goal.y = Math.min(waterLevel - 0.5, Math.max(submergedY(-5.2), goal.y));
       clearStone(goal, bulk || 0.7);
     }
 
     function placeGroup(school) {
       const angle = Math.random() * Math.PI * 2;
       const radius = 4.8 + Math.random() * 5.5;
-      school.goal.set(Math.cos(angle) * radius, -2.3 - Math.random() * 4.6, lakeZ + Math.sin(angle) * radius);
+      school.goal.set(Math.cos(angle) * radius, submergedY(-2.3 - Math.random() * 4.6), lakeZ + Math.sin(angle) * radius);
     }
 
     function schoolGoal(time, fish, bodyX, bodyZ) {
@@ -1914,10 +1917,7 @@ vec3 articulateSea(vec3 original){
       revealUniform.value = reveal;
       const below = camera ? 1 - T.MathUtils.smoothstep(camera.position.y, waterLevel - 0.72, waterLevel - 0.04) : 0;
       belowUniform.value = below;
-      spot.position.set(lx, waterLevel - 0.12, lz);
-      spot.target.position.set(lx, -4.8, lz);
       spot.intensity = reveal * below * 7.5;
-      rig.position.set(lx, 0, lz);
       ensure();
       if (pending) { stepLoad(camera); stepLoad(camera); }
       stepWarm(camera);
@@ -2136,7 +2136,7 @@ vec3 articulateSea(vec3 original){
       updateSeaMusic(dt, below > 0.08 || reveal > 0.2, lx, bodyY, lz);
     }
 
-    return {update, shafts};
+    return {update, shafts, pause() { seaTrack.pause(); fishTrack.pause(); lastTime = -1; }};
   }
 
   root.createEndingLake = createEndingLake;

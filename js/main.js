@@ -4,7 +4,6 @@
   const status = document.querySelector('#status');
   const audioButton = document.querySelector('#audio');
   const fullButton = document.querySelector('#full');
-  const posX = document.querySelector('#posx'), posZ = document.querySelector('#posz');
   const asset = name => window.studioAssets?.[name] || './assets/' + name;
   const T = window.THREE;
   let renderer;
@@ -282,7 +281,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   const exhibition = createExhibition(T, baseGround, pitMat, carveUniforms, granite, loader, asset, renderer);
   sampleGround = exhibition.sample;
   scene.add(exhibition.group);
-  previews = window.StudioPreview.create({T, scene, camera, canvas, renderer, mounts: exhibition.mounts});
+  previews = window.StudioPreview.create({T, scene, camera, canvas, renderer, mounts: exhibition.mounts, labels: exhibition.labels});
   // Begin now, alongside the textures, so it overlaps the rest of the loading.
   livePreload = previews.preloadNear?.(exhibition.spawn.x, exhibition.spawn.z) || null;
   if (sceneReady) previews.arm();
@@ -386,6 +385,28 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   const eight = new T.Mesh(geometry,[face,edge]); eight.castShadow = true; eight.receiveShadow = true; scene.add(eight);
   eight.scale.setScalar(glyphScale);
   const outline = glyph.getSpacedPoints(112);
+  // For a rigid profile rolling without slip, ds = supportHeight(angle) dAngle.
+  // The cumulative table also bridges the waist where contact changes lobes.
+  const samples=1024, fullTurn=Math.PI*2, angleStep=fullTurn/samples;
+  const rollingArc=new Float64Array(samples+1);
+  let previousRadius=0;
+  for(let i=0;i<=samples;i++){
+    const angle=i*angleStep, nx=-Math.sin(angle), ny=-Math.cos(angle);
+    let support=-Infinity;
+    for(const point of outline)support=Math.max(support,point.x*nx+point.y*ny);
+    const radius=(support+bevel)*glyphScale;
+    if(i)rollingArc[i]=rollingArc[i-1]+.5*(previousRadius+radius)*angleStep;
+    previousRadius=radius;
+  }
+  function rollByDistance(angle,distance){
+    const n=T.MathUtils.euclideanModulo(angle,fullTurn)/angleStep;
+    const i=Math.min(samples-1,Math.floor(n));
+    const from=T.MathUtils.lerp(rollingArc[i],rollingArc[i+1],n-i);
+    const target=T.MathUtils.euclideanModulo(from-distance,rollingArc[samples]);
+    let lo=0,hi=samples;
+    while(hi-lo>1){const mid=(lo+hi)>>1;if(rollingArc[mid]<=target)lo=mid;else hi=mid;}
+    return wrap((lo+(target-rollingArc[lo])/(rollingArc[hi]-rollingArc[lo]))*angleStep);
+  }
 
   const printWidth=2.10*2545/2460;
 
@@ -410,8 +431,12 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   const orbit = {yaw:.20,pitch:.075};
   let pitBlend = 0;
   let heading=.52, roll=-.13, hop=0, jumpSpeed=0, wobble=0, wobbleSpeed=0, lastLobe=0, impactDelay=0;
-  let settleTime=0, tumbleRate=0;
+  let settleTime=0, tumbleRate=0, rollRate=0;
+  const tangent = new T.Vector3();
+  let waterExit = null;
+  const waterExitButton = document.querySelector('#water-exit');
   const gravity=12.8;
+  const flightGravity=10.2;
   let mode='ground', airY=0, verticalSpeed=0, paused=false, homing=false, homeStage='climb';
   const flight={yaw:0,pitch:0,bank:0,speed:0,takeoff:0};
   const previousAttitude=new T.Quaternion(), airAttitude=new T.Quaternion();
@@ -426,6 +451,82 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   const ease = (rate,dt) => 1-Math.exp(-rate*dt);
   let ac = null, audible = true;
   window.STUDIO_AUDIBLE = true;
+  let travelBus=null, launchBuffer=null, windBuffer=null, windVoice=null, nextTravelAudioAt=0;
+  function travelOutput(){
+    if(!travelBus){travelBus=ac.createGain();travelBus.gain.value=audible&&!paused&&!document.hidden?1:0;travelBus.connect(ac.destination);}
+    return travelBus;
+  }
+  // A light, high "piyong": a quick rise, then a soft descending tail.
+  function makeWaterLaunch(){
+    const rate=32000, duration=.82, buffer=ac.createBuffer(1,Math.ceil(rate*duration),rate);
+    const data=buffer.getChannelData(0);
+    let phase=0;
+    for(let i=0;i<data.length;i++){
+      const t=i/rate;
+      const frequency=t<.085?760*Math.pow(1920/760,t/.085):1920*Math.pow(430/1920,(t-.085)/(duration-.085));
+      phase+=2*Math.PI*frequency/rate;
+      const envelope=(1-Math.exp(-t/.008))*Math.exp(-t/.24)*Math.min(1,(duration-t)/.12);
+      data[i]=(Math.sin(phase)+.12*Math.sin(phase*2))*envelope*.48;
+    }
+    return buffer;
+  }
+  function playWaterLaunch(){
+    if(!audible||!ac||ac.state!=='running'||paused||document.hidden) return;
+    syncTravelAudio(true);
+    if(!launchBuffer) launchBuffer=makeWaterLaunch();
+    const source=ac.createBufferSource();
+    source.buffer=launchBuffer;
+    source.connect(travelOutput());
+    source.onended=()=>source.disconnect();
+    source.start();
+  }
+  // Cache a small seamless noise loop; only one wind voice runs during a flight.
+  function makeFlightWind(){
+    const rate=24000, duration=6, buffer=ac.createBuffer(1,rate*duration,rate);
+    const data=buffer.getChannelData(0);
+    let smooth=0;
+    for(let i=0;i<data.length;i++){
+      smooth+=.12*(Math.random()*2-1-smooth);
+      data[i]=smooth;
+    }
+    const seam=data[data.length-1]-data[0];
+    for(let i=0;i<data.length;i++){
+      const u=i/(data.length-1);
+      data[i]=(data[i]-seam*u)*(.72+.20*Math.sin(u*Math.PI*2)+.08*Math.sin(u*Math.PI*4));
+    }
+    return buffer;
+  }
+  function syncTravelAudio(force=false){
+    if(!ac||ac.state!=='running') return;
+    const now=ac.currentTime;
+    if(!force&&now<nextTravelAudioAt) return;
+    nextTravelAudioAt=now+.05;
+    const enabled=audible&&!paused&&!document.hidden;
+    if(travelBus) travelBus.gain.setTargetAtTime(enabled?1:0,now,.025);
+    const flying=enabled&&(mode==='flying'||mode==='landing');
+    if(!flying){
+      if(windVoice){
+        const voice=windVoice; windVoice=null;
+        voice.gain.gain.setTargetAtTime(0,now,.07);
+        voice.source.stop(now+.4);
+      }
+      return;
+    }
+    if(!windVoice){
+      if(!windBuffer) windBuffer=makeFlightWind();
+      const source=ac.createBufferSource(), filter=ac.createBiquadFilter(), gain=ac.createGain();
+      source.buffer=windBuffer; source.loop=true;
+      filter.type='lowpass'; filter.Q.value=.3;
+      gain.gain.value=0;
+      const bus=travelOutput(); bus.gain.setTargetAtTime(1,now,.025);
+      source.connect(filter).connect(gain).connect(bus);
+      source.onended=()=>{source.disconnect();filter.disconnect();gain.disconnect();};
+      source.start(); windVoice={source,filter,gain};
+    }
+    const speed=T.MathUtils.clamp(Math.hypot(flight.speed,verticalSpeed)/12,0,1);
+    windVoice.gain.gain.setTargetAtTime(.045+speed*.065,now,.4);
+    windVoice.filter.frequency.setTargetAtTime(350+speed*650,now,.5);
+  }
   const stoneSounds=[[],[]];
   const towerSounds={wood:[],steel:[],dull:[]};
   let clingLobe=0, clingIdle=0, clingSoundWait=0;
@@ -456,6 +557,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       if(!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
       if(ac.state !== 'running') await ac.resume();
       fillTowerBanks();
+      syncTravelAudio(true);
     }catch{}
   }
   function makeStoneSound(smallerEnd){
@@ -677,6 +779,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     try {
       await armAudio();
       audible=!audible; window.STUDIO_AUDIBLE = audible;
+      syncTravelAudio(true);
       audioButton.setAttribute('aria-pressed',String(audible));
       audioButton.title=audible?'소리 끄기':'소리 켜기'; audioButton.setAttribute('aria-label',audioButton.title);
       if(audible) knock(1,-1);
@@ -971,7 +1074,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     rebound(impact,lobe,true);
   }
   function jump(){
-    if(homing||(mode!=='ground'&&!cling)) return;
+    if(homing||waterExit||(mode!=='ground'&&!cling)) return;
     if(cling){
       if(clingNormal.y>.55){
         startHandoff(.26,.08);
@@ -994,7 +1097,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     setMode('jumping');
   }
   function toggleFlight(){
-    if(homing) return;
+    if(homing || waterExit) return;
     roofDrop=false;
     onRoof=false;
     highFall=false;
@@ -1064,9 +1167,9 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     e.preventDefault(); held.add(e.code);
   });
   window.addEventListener('keyup',e=>held.delete(e.code));
-  window.addEventListener('blur',()=>{paused=true;clearInput();});
-  window.addEventListener('focus',()=>{paused=false;});
-  document.addEventListener('visibilitychange',()=>{if (document.hidden) clearInput();});
+  window.addEventListener('blur',()=>{paused=true;clearInput();syncTravelAudio(true);});
+  window.addEventListener('focus',()=>{paused=false;syncTravelAudio(true);});
+  document.addEventListener('visibilitychange',()=>{if (document.hidden) { clearInput(); previews.pause(); exhibition.pause(); } syncTravelAudio(true);});
   for(const button of document.querySelectorAll('[data-key]')){
     button.addEventListener('pointerdown',e=>{ e.preventDefault(); button.setPointerCapture(e.pointerId); pointerKeys.set(e.pointerId,button.dataset.key); });
     for(const event of ['pointerup','pointercancel','lostpointercapture']) button.addEventListener(event,e=>pointerKeys.delete(e.pointerId));
@@ -1098,12 +1201,12 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     drag=null;
     if(tap){
       const work=previews.press(x, y);
-      if(work && !cliffFade && !warp && mode!=='falling'){
+      if(work && !cliffFade && !waterExit && mode!=='falling'){
         const nearPiece=Math.hypot(location.x-(work.lookX??work.x),location.z-(work.lookZ??work.z));
         const nearSite=Math.hypot(location.x-work.x,location.z-work.z);
         if(Math.min(nearPiece,nearSite)>16){
           const floor=groundAt(work.x,work.z);
-          if(Number.isFinite(floor)) beginCliffFade(performance.now(), work);
+          if(Number.isFinite(floor)) flyTo(work.x, work.z, false, false);
         }
       }
     }
@@ -1129,7 +1232,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
         if(Number.isFinite(ground)) bodyY=Math.max(bodyY,ground-rimOffset.y);
       }
     }
-    if(!Number.isFinite(bodyY)) bodyY=location.y;
+    if(!Number.isFinite(bodyY)) bodyY=location.y+reach*glyphScale;
     eight.position.set(location.x,bodyY+bevel*glyphScale/groundNormal.y+hop,location.z);
     contact.position.copy(location).addScaledVector(groundNormal,.004);
     contact.quaternion.copy(terrainTilt).multiply(shadowHeading.setFromAxisAngle(up,heading));
@@ -1145,10 +1248,10 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     flight.bank+= (-turn*1.2-flight.bank)*ease(guided?5:11,dt);
     if(!guided) flight.yaw=wrap(flight.yaw-turn*2.6*dt+Math.sin(flight.bank)*.85*dt);
     if(arcLanding){
-      const glide=guide&&guide.glide!=null?guide.glide:Math.max(6.6,flight.speed);
-      flight.speed+=(glide-flight.speed)*ease(guided?4.5:3.2,dt);
+      const glide=guide&&guide.glide!=null?guide.glide:2.2;
+      flight.speed+=(glide-flight.speed)*ease(guided?4.5:.8,dt);
       if(roofDrop) verticalSpeed+=(0-verticalSpeed)*ease(8,dt);
-      else verticalSpeed=Math.max(guided?-16:-20,verticalSpeed-(guided?14:16.5)*dt);
+      else verticalSpeed=Math.max(-12,verticalSpeed-flightGravity*dt);
     }else if(!guided) flight.speed+=((9.4-.4*Math.sin(flight.pitch))-flight.speed)*ease(3.1,dt);
     const forwardSpeed=flight.speed*Math.cos(Math.max(0,flight.pitch));
     velocity.set(-Math.sin(flight.yaw)*forwardSpeed,0,-Math.cos(flight.yaw)*forwardSpeed);
@@ -1169,8 +1272,8 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     if(roofDrop) holdRoofDrop();
     else shaveShell();
     if(mode==='ground') return;
-    const targetPitch=roofDrop?-.42:guided&&!arcLanding?(guide.drop?-.04:climb*.55+.12):arcLanding?T.MathUtils.clamp(Math.atan2(verticalSpeed,Math.max(2.4,flight.speed)),-.9,.32):climb*.24+.14*flight.takeoff/.68;
-    flight.pitch+=(targetPitch-flight.pitch)*ease(arcLanding?11:guided?5.2:4.6,dt);
+    const targetPitch=roofDrop?-.42:guided&&!arcLanding?(guide.drop?-.04:climb*.55+.12):arcLanding?T.MathUtils.clamp(Math.atan2(verticalSpeed,Math.max(2.4,flight.speed)),-.72,.32):climb*.24+.14*flight.takeoff/.68;
+    flight.pitch+=(targetPitch-flight.pitch)*ease(arcLanding?5.8:guided?5.2:4.6,dt);
 
     previousAttitude.copy(eight.quaternion);
     const lobe=supported&&pose()>.08?1:-1;
@@ -1179,14 +1282,9 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     if(supported && (landing||(guided&&(guide.drop||guide.arc))) && airY<=restingY){
       roofDrop=false;
       flight.speed=0;
-      if(homing){
-        verticalSpeed=0; velocity.set(0,0,0);
-        wobbleSpeed=.18;
-        setMode('ground');
-      }else{
-        wasMoving=true;
-        touchDown(lobe);
-      }
+      // Guided flights retain the impact too: sound and rebound use the actual descent speed.
+      wasMoving=true;
+      touchDown(lobe);
       return;
     }
     if(supported && !landing && !(guided&&(guide.drop||guide.arc))){
@@ -1199,7 +1297,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     const gap=Math.max(0,airY-restingY);
     orientation.set(-.85+flight.pitch,flight.yaw,flight.bank,'YZX');
     airAttitude.setFromEuler(orientation);
-    airAttitude.slerp(eight.quaternion,1-T.MathUtils.smoothstep(gap,0,.72));
+    airAttitude.slerp(eight.quaternion,1-T.MathUtils.smoothstep(gap,0,1.25));
     eight.quaternion.copy(previousAttitude).slerp(airAttitude,ease(12,dt));
     eight.position.y=airY;
     shadowMat.opacity=.88*Math.exp(-gap*5);
@@ -1209,10 +1307,12 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   let fogStart=0, fogPlaced=false;
   let homeTarget={x:0,z:0,settle:true}, hoverTime=0, arrival=null;
   function flyTo(x,z,settleHome,rush){
+    if(waterExit || cliffFade || !Number.isFinite(groundAt(x,z))) return;
+    releaseCling(); onRoof=roofDrop=highFall=false;
     const dx=location.x-x, dz=location.z-z;
     const distance=Math.hypot(dx,dz);
     homeTarget={x,z,settle:!!settleHome,rush:!!rush};
-    arrival=null;
+    arrival=null; homeStage='climb';
     if(!homing){
       if(distance<.45&&!settleHome) return;
       clearInput(); velocity.set(0,0,0);
@@ -1230,8 +1330,6 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   function finishTravel(){
     homing=false; hoverTime=0;
     velocity.set(0,0,0); verticalSpeed=0; flight.speed=0;
-    const miss=Math.hypot(location.x-homeTarget.x,location.z-homeTarget.z);
-    if(miss>1.6){location.x=homeTarget.x;location.z=homeTarget.z;}
     location.y=groundAt(location.x,location.z,groundNormal);
     arrival={
       x:homeTarget.x, z:homeTarget.z, pose:homeTarget.settle,
@@ -1240,7 +1338,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       yaw:homeTarget.settle?.20:orbit.yaw,
       pitch:homeTarget.settle?.075:orbit.pitch
     };
-    setMode('ground'); pose(); updateCoords();
+    setMode('ground'); pose(); updateHUD();
     travelStatus.textContent=homeTarget.settle?'처음 위치에 내려왔습니다':'그 위치에 내려왔습니다';
   }
   function stepHome(dt){
@@ -1274,7 +1372,9 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     }else if(homeStage==='hover'){
       speedGoal=0; guide={hold:altitude<3.2?.8:altitude>5?-.6:0};
     }else{
-      const dropTime=Math.sqrt(2*Math.max(altitude,.35)/(rush?16:14));
+      // Aim with the remaining fall time, including the current downward velocity.
+      const dropHeight=Math.max(altitude-.45,.1);
+      const dropTime=(verticalSpeed+Math.sqrt(verticalSpeed*verticalSpeed+2*flightGravity*dropHeight))/flightGravity;
       speedGoal=Math.min(rush?9:7.4, distance/Math.max(.35,dropTime));
       guide={arc:true, glide:speedGoal};
     }
@@ -1286,8 +1386,8 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       location.x+=(homeTarget.x-location.x)*pull;
       location.z+=(homeTarget.z-location.z)*pull;
       velocity.set(0,0,0);
-    }else if(homeStage==='down'&&altitude<1.6){
-      const pull=Math.min(1,dt*3);
+    }else if(mode!=='ground'&&homeStage==='down'&&altitude<1.6){
+      const pull=Math.min(1,dt*3,dt*2.2/Math.max(distance,.001));
       location.x+=(homeTarget.x-location.x)*pull;
       location.z+=(homeTarget.z-location.z)*pull;
     }
@@ -1319,7 +1419,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   }
   let fallStartedAt=0, cliffFade=null;
   function beginCliffFade(now, target){
-    if(cliffFade||warp) return;
+    if(cliffFade) return;
     if(homing){homing=false; hoverTime=0;}
     cliffFade={start:now, placed:false, x:target?target.x:null, z:target?target.z:null, lookX:target&&target.lookX, lookZ:target&&target.lookZ};
     veil.hidden=false;
@@ -1345,7 +1445,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       heading=Math.atan2(-dz,dx);
     }
     if(cling) orientRoll(0); else pose();
-    view(0,true); updateCoords();
+    view(0,true); updateHUD();
   }
   function updateCliffFade(now){
     if(!cliffFade) return;
@@ -1461,20 +1561,25 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     }
     if(mode==='ground'&&!onRoof&&resolveShell(location.y+.32)) return;
     const freeSpin=mode==='jumping'||hop>0||jumpSpeed>0;
-    // Steer the wheel toward travel. A little sideways slip keeps the two holes visible.
-    if(speed>.045){
-      let target=Math.atan2(-velocity.z,velocity.x);
-      if(Math.abs(wrap(target-heading))>Math.PI/2) target+=Math.PI;
-      const relative=wrap(target-orbit.yaw), edgeOn=Math.abs(Math.sin(relative));
-      if(edgeOn>.84) target-= Math.sign(Math.sin(2*relative)||1)*.43*(edgeOn-.84)/.16;
-      heading+=wrap(target-heading)*ease(8,dt);
-      if(!freeSpin){
-        const along=velocity.x*Math.cos(heading)-velocity.z*Math.sin(heading);
-        const radius=glyphScale*(.91+.19*Math.cos(2*roll)+.09*Math.cos(roll));
-        roll=wrap(roll-along/radius*dt);
+    // Reference motion: integrate the actual outline's support radius over distance.
+    if(speed>.01){
+      tangent.copy(velocity);
+      tangent.y=-velocity.dot(groundNormal)/groundNormal.y;
+      terrainTilt.setFromUnitVectors(up,groundNormal);
+      tangent.applyQuaternion(inverse.copy(terrainTilt).invert());
+      let target=Math.atan2(-tangent.z,tangent.x);
+      const reverse=Math.abs(wrap(target-heading))>Math.PI/2;
+      if(reverse) target+=Math.PI;
+      heading=wrap(target);
+      if(!freeSpin && dt>0){
+        const next=rollByDistance(roll,(reverse?-1:1)*tangent.length()*dt);
+        rollRate=wrap(next-roll)/dt; roll=next;
       }
+    }else if(!freeSpin) rollRate=0;
+    if(freeSpin){
+      roll=wrap(roll+(rollRate+tumbleRate)*dt);
+      rollRate*=Math.exp(-.18*dt);
     }
-    if(freeSpin) roll=wrap(roll+tumbleRate*dt);
     tumbleRate*=Math.exp(-2.8*dt);
     const moving=speed>.1;
     if(moving&&!wasMoving)wobbleSpeed+=.36;
@@ -1498,7 +1603,6 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       lastLobe=lobe;return;
     }
     if(settleTime===0 && lastLobe && lobe!==lastLobe && speed>.65 && impactDelay<=0){
-      jumpSpeed=Math.max(jumpSpeed,Math.min(.98,speed*(lobe>0?.36:.26)));
       wobbleSpeed+=(lobe>0?1:-1)*Math.min(1.55,speed*.31);
       impactDelay=.14;knock(speed,lobe);
     }
@@ -1526,6 +1630,8 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
         if(drag) lookOffset=wrap(orbit.yaw-flight.yaw);
         orbit.yaw=wrap(flight.yaw+lookOffset);
       }else orbit.yaw+=wrap(flight.yaw-orbit.yaw)*ease(homing?8:3.2,dt);
+    }else if(waterExit){
+      followPoint.y=eight.position.y-.36;
     }else if(mode==='jumping'){
       followPoint.y+=Math.max(0,eight.position.y-location.y-.32)*.32;
     }
@@ -1571,64 +1677,59 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     sun.position.copy(location).add(lightOffset);sun.target.position.copy(location);
   }
   const lightOffset=new T.Vector3(-5.5,9,-4.8);
-  function updateCoords(){posX.textContent=(Math.abs(location.x)<.05?0:location.x).toFixed(1);posZ.textContent=(Math.abs(location.z)<.05?0:location.z).toFixed(1);}
+  function updateHUD(){waterExitButton.hidden=!!waterExit || homing || !exhibition.waterAt(location.x,location.z,eight.position.y);}
   function reset(){
     clearInput();location.set(spawn.x,0,spawn.z);velocity.set(0,0,0);orbit.yaw=.20;orbit.pitch=.075;
     location.y=groundAt(spawn.x,spawn.z,groundNormal);
     heading=.52;roll=-.13;hop=jumpSpeed=wobble=wobbleSpeed=impactDelay=0;lastLobe=0;wasMoving=false;
-    settleTime=0; tumbleRate=0;
+    settleTime=0; tumbleRate=rollRate=0; waterExit=null;
     onRoof=false; highFall=false; roofDrop=false;
     airY=0;verticalSpeed=0;setMode('ground');
-    pose();view(0,true);updateCoords();
+    pose();view(0,true);updateHUD();
   }
-  let warp=null;
-  function beginWarp(x,z){
-    if(cliffFade) return;
-    const ground=groundAt(x,z);
-    if(!Number.isFinite(ground)) return;
-    if(!warp && Math.hypot(location.x-x,location.z-z)<.6) return;
-    if(homing){homing=false; hoverTime=0;}
-    arrival=null; clearInput(); velocity.set(0,0,0);
-    if(warp){
-      warp.x=x; warp.z=z;
-      if(performance.now()-warp.start>280){warp.start=performance.now()-280; warp.placed=false;}
-      return;
-    }
-    warp={start:performance.now(), x, z, placed:false};
-    veil.hidden=false;
-    veilMist.style.opacity='0';
-    veilMist.style.transform='none';
-    travelStatus.textContent='화면이 하얗게 걷히며 그 위치로 이동합니다';
+  function jumpOutOfWater(){
+    if(waterExit || homing || cliffFade) return;
+    const target=exhibition.waterExitPoint(location.x,location.z,eight.position.y);
+    if(!target) return;
+    clearInput(); releaseCling(); arrival=null;
+    onRoof=roofDrop=highFall=false;
+    const distance=Math.hypot(target.x-location.x,target.z-location.z);
+    waterExit={start:eight.position.clone(),target,elapsed:0,duration:T.MathUtils.clamp(distance/8,1.6,3.1),
+      lift:Math.max(8,target.waterLevel+8-Math.min(eight.position.y,target.y+.4))};
+    airY=eight.position.y; hop=jumpSpeed=settleTime=tumbleRate=0;
+    velocity.set(0,0,0); verticalSpeed=0;
+    setMode('jumping'); updateHUD();
+    travelStatus.textContent='높이 점프해서 물 밖으로 나갑니다';
+    const jump=waterExit;
+    if(audible) armAudio().then(()=>{if(waterExit===jump) playWaterLaunch();});
   }
-  function updateWarp(now){
-    if(!warp) return;
-    const rise=280, hold=110, fall=460, t=now-warp.start;
-    const fade=u=>{const x=Math.min(1,Math.max(0,u)); return x*x*(3-2*x);};
-    if(t>=rise+hold+fall){
-      veilMist.style.opacity='0'; veilFill.style.opacity='0';
-      veil.hidden=true; warp=null;
-      travelStatus.textContent='지상';
-      return;
+  function stepWaterExit(dt){
+    const jump=waterExit;
+    jump.elapsed+=dt;
+    const u=Math.min(1,jump.elapsed/jump.duration), slide=u*u*(3-2*u);
+    location.x=T.MathUtils.lerp(jump.start.x,jump.target.x,slide);
+    location.z=T.MathUtils.lerp(jump.start.z,jump.target.z,slide);
+    location.y=groundAt(location.x,location.z,groundNormal);
+    airY=T.MathUtils.lerp(jump.start.y,jump.target.y+.4,u)+4*jump.lift*u*(1-u);
+    heading=Math.atan2(-(jump.target.z-jump.start.z),jump.target.x-jump.start.x);
+    roll=wrap(roll-dt*2.2); wobble=0;
+    pose(); eight.position.y=Math.max(eight.position.y,airY);
+    shadowMat.opacity=.88*Math.exp(-Math.max(0,airY-location.y-.4)*3);
+    if(u>=1){
+      // Hand the arc's actual downward speed to the existing landing response.
+      // It supplies the impact sound, rebound and smaller settling bounces.
+      const landingSpeed=(jump.target.y+.4-jump.start.y-4*jump.lift)/jump.duration;
+      waterExit=null; hop=jumpSpeed=rollRate=tumbleRate=0;
+      velocity.set(0,0,0); verticalSpeed=Math.min(-1,landingSpeed);
+      const lobe=pose()>.08?1:-1;
+      touchDown(lobe); pose(); updateHUD();
+      travelStatus.textContent='물 밖에 착지했습니다';
     }
-    const cover=t<rise?fade(t/rise):t<rise+hold?1:1-fade((t-rise-hold)/fall);
-    if(t>=rise && !warp.placed){
-      warp.placed=true;
-      location.x=warp.x; location.z=warp.z;
-      const floor=groundAt(location.x,location.z,groundNormal);
-      if(Number.isFinite(floor)) location.y=floor;
-      hop=jumpSpeed=wobbleSpeed=0; settleTime=0; tumbleRate=0; verticalSpeed=0; airY=location.y;
-      flight.speed=0; flight.bank=0;
-      setMode('ground');
-      if(!resolveShell(location.y+.32)) pose();
-      view(0,true); updateCoords();
-      travelStatus.textContent='그 위치에 도착했습니다';
-    }
-    veilMist.style.opacity='0';
-    veilMist.style.transform='none';
-    veilFill.style.opacity=String(cover);
   }
-  window.STUDIO_TRAVEL=(x,z)=>beginWarp(x,z);
-  document.querySelector('#home').addEventListener('click',returnHome);
+  waterExitButton.addEventListener('click',jumpOutOfWater);
+  window.STUDIO_TRAVEL=(x,z)=>{
+    if(!waterExit && !cliffFade && Number.isFinite(groundAt(x,z))) flyTo(x,z,false,false);
+  };
   document.querySelector('#home-title').addEventListener('click',returnHome);
   function resize(){renderer.setSize(innerWidth,innerHeight,false);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();view(0,true);}
   window.addEventListener('resize',resize);resize();reset();
@@ -1660,11 +1761,11 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     tunePixels(now, now-last);
     const elapsed=Math.min(Math.max((now-last)*.001,0),.07);last=now;
     const steps=Math.max(1,Math.ceil(elapsed/(1/90)));
-    if(mode==='falling' && !cliffFade && !warp && now-fallStartedAt>=900) beginCliffFade(now);
-    updateWarp(now);
-    if(!paused&&!document.hidden && !cliffFade && !warp) for(let i=0;i<steps;i++){
-      if(homing) stepHome(elapsed/steps); else move(elapsed/steps);
+    if(mode==='falling' && !cliffFade && now-fallStartedAt>=900) beginCliffFade(now);
+    if(!paused&&!document.hidden && !cliffFade) for(let i=0;i<steps;i++){
+      if(waterExit) stepWaterExit(elapsed/steps); else if(homing) stepHome(elapsed/steps); else move(elapsed/steps);
     }else if(!paused&&!document.hidden && cliffFade && !cliffFade.placed && cliffFade.x==null) fall(elapsed);
+    syncTravelAudio();
     updateCliffFade(now);
     if(arrival){
       const k=Math.min(1,elapsed*2.2);
@@ -1684,7 +1785,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       }
       pose();
     }
-    view(elapsed);if(now-lastUI>110){updateCoords();lastUI=now;}
+    view(elapsed);if(now-lastUI>110){updateHUD();lastUI=now;}
     if(sceneReady && !introArmed){introArmed=true; exhibition.armIntro(now);}
     exhibition.sync(now, location.x, location.z, eight.position.y, camera, held.size>0 || pointerKeys.size>0 || !!drag, document.hidden);
     previews.update(now, elapsed, location, velocity, camera, document.hidden);

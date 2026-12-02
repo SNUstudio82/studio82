@@ -15,6 +15,7 @@
     const lakeZ = options.lakeZ;
     const lakeR = options.lakeR;
     const waterLevel = options.waterLevel;
+    const depthScale = options.depthScale || 1;
     const anchorX = options.anchorX;
     const anchorZ = options.anchorZ;
     const bed = options.bed;
@@ -84,13 +85,14 @@
       const radius = lakeR * (0.16 + ((i * 0.53) % 1) * 0.42);
       const home = new T.Vector3(Math.cos(angle) * radius, 0, lakeZ + Math.sin(angle) * radius);
       const floor = bed(home.x, home.z) + height * 0.5 + 0.12;
-      home.y = Math.max(floor, waterLevel - 0.25 - ((i * 0.29) % 1) * 0.55);
+      home.y = Math.max(floor, waterLevel - (0.25 + ((i * 0.29) % 1) * 0.55) * depthScale);
       sheets.push({
         mesh, material, height, home,
         pos: home.clone(),
         push: new T.Vector3(),
         orbit: (i % 2 ? 1 : -1) * (0.018 + (i % 4) * 0.006),
         phase: i * 1.71,
+        yaw: angle + Math.PI * 0.5,
         roll: ((i * 0.41) % 1 - 0.5) * 0.35
       });
       rig.add(mesh);
@@ -130,8 +132,6 @@
       video = null;
       videoTexture = null;
     }
-
-    const toCamera = new T.Vector3();
 
     function update(time, worldX, worldZ, bodyY, camera) {
       const dt = lastTime < 0 ? 0 : Math.min(0.05, Math.max(0, time - lastTime));
@@ -178,9 +178,8 @@
         s.pos.set(x + s.push.x, s.home.y + Math.sin(time * 0.55 + s.phase) * 0.12, z + s.push.z);
         s.mesh.position.copy(s.pos);
 
-        // Turn towards the camera like a page in a current, never quite square on.
-        toCamera.set(camera.position.x - anchorX - s.pos.x, 0, camera.position.z - anchorZ - s.pos.z);
-        const yaw = Math.atan2(toCamera.x, toCamera.z) + Math.sin(time * 0.3 + s.phase) * 0.35;
+        // Drift and turn with the current, independent of the viewing direction.
+        const yaw = s.yaw + a + Math.sin(time * 0.3 + s.phase) * 0.35;
         s.mesh.rotation.set(Math.sin(time * 0.4 + s.phase) * 0.08, yaw, s.roll + Math.sin(time * 0.25 + s.phase) * 0.06, 'YXZ');
 
         // Sheets near the shore fade so they never poke through the bank.
@@ -190,7 +189,7 @@
       }
     }
 
-    return {update, release};
+    return {update, release, pause() { if (video) video.pause(); lastTime = -1; }};
   }
 
   root.createDropletLake = createDropletLake;

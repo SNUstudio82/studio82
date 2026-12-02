@@ -19,7 +19,8 @@ const types = {
   '.mp4': 'video/mp4',
   '.glb': 'model/gltf-binary',
   '.mp3': 'audio/mpeg',
-  '.wav': 'audio/wav'
+  '.wav': 'audio/wav',
+  '.woff2': 'font/woff2'
 };
 
 function openBrowser(url) {

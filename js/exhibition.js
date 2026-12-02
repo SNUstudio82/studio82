@@ -14,8 +14,10 @@
     rise: 2.55
   };
   const SKIRT = 1.15;
-  const LAND = 0.46;
-  // Eleven works: [local x, local z, number]. There is no number 8 (the visitor is the 8).
+  const AREA_SCALE = 1.3;
+  const LAND = 0.46 * Math.sqrt(AREA_SCALE);
+  const LAKE_DEPTH_SCALE = 1.5;
+  // [local x, local z, work number]. The visitor is the 8.
   const SITES = [[0,-124,1],[-58,-96,2],[0,-58,3],[58,-96,4],[-40,-14,5],[40,-14,6],[0,57,7],[66,52,9],[-48,108,10],[48,108,11],[0,132,12]];
 
   function smooth(e0, e1, x) {
@@ -108,7 +110,9 @@
       bounds.push(e);
       for (let col = 0; col <= cols; col++) {
         const x = mix(e[0], e[1], col / cols), i = row * stride + col;
-        heights[i] = settle(x, z, landform(x, z, e));
+        const settled = settle(x, z, landform(x, z, e));
+        // Keep the shoreline and dry ground; deepen the final bed below the surface.
+        heights[i] = settled < waterLevel ? waterLevel + (settled - waterLevel) * LAKE_DEPTH_SCALE : settled;
         verts.push(x * LAND, heights[i], z * LAND);
         uv.push(x * 0.2, z * 0.2);
         if (row < rows && col < cols) indices.push(i, i + stride, i + 1, i + stride, i + stride + 1, i + 1);
@@ -152,7 +156,7 @@
         gradZ = (heights[c] - heights[d] - gradX * (x1 + v - x0 - w)) / rowH;
         y = heights[c] + (x - x1 - v) * gradX + (f - 1) * rowH * gradZ;
       }
-      if (normal) normal.set(-gradX, 1, -gradZ).normalize();
+      if (normal) normal.set(-gradX / LAND, 1, -gradZ / LAND).normalize();
       return y;
     }
     function sample(x, z, normal) {
@@ -334,7 +338,7 @@
       return {id, x, z, y: stood(lx, lz), yaw: 0};
     });
     EIGHT.mounts = mounts;
-    const southLake = mounts.find(m => m.id === 3), northLake = mounts.find(m => m.id === 7);
+    const southLake = mounts.find(mount => mount.id === 3), northLake = mounts.find(mount => mount.id === 7);
     const spawn = {x: (southLake.x + northLake.x) / 2, z: (southLake.z + northLake.z) / 2};
 
     const group = new T.Group();
@@ -345,7 +349,7 @@
     const southZ = lakes[0].z * LAND, southR = lakes[0].r * LAND;
     const dropletLake = root.createDropletLake(T, {
       group, anchorX: EIGHT.x, anchorZ: EIGHT.z,
-      lakeZ: southZ, lakeR: southR, waterLevel,
+      lakeZ: southZ, lakeR: southR, waterLevel, depthScale: LAKE_DEPTH_SCALE,
       src: asset ? asset('work-03-droplet-3d.mp4') : './assets/work-03-droplet-3d.mp4',
       bed: (x, z) => surfaceLocal(x / LAND, z / LAND)
     });
@@ -359,34 +363,137 @@
     const endingLake = root.createEndingLake(T, {
       group, asset, waterUnder, waterMood, extraGrade: southUnder,
       anchorX: EIGHT.x, anchorZ: EIGHT.z,
-      lakeZ: lakes[1].z * LAND, lakeR: lakes[1].r * LAND, waterLevel, renderer,
+      lakeZ: lakes[1].z * LAND, lakeR: lakes[1].r * LAND, waterLevel, renderer, depthScale: LAKE_DEPTH_SCALE,
       bed: (x, z) => surfaceLocal(x / LAND, z / LAND)
     });
-    if (loader && asset) {
-      loader.load(asset('work-labels.png'), sheet => {
-        sheet.colorSpace = T.SRGBColorSpace;
-        SITES.forEach(([lx, lz, id]) => {
-          const texture = sheet.clone();
-          texture.needsUpdate = true;
-          texture.repeat.set(0.5, 0.125);
-          // The sheet holds labels 1-12 in two columns, by number.
-          const cell = id - 1;
-          texture.offset.set((cell % 2) * 0.5, 1 - (1 + Math.floor(cell / 2)) * 0.125);
-          const material = new T.SpriteMaterial({map: texture, color: 0x000000, transparent: true, depthWrite: false, fog: false, toneMapped: false});
-          const label = new T.Sprite(material);
-          label.name = 'work-label-' + id;
-          label.center.set(124 / 1024, 1 - 90 / 256);
-          const pixelsPerUnit = id === 1 ? 325 : 240;
-          label.scale.set(1024 / pixelsPerUnit, 256 / pixelsPerUnit, 1);
-          const lake = lz < 0 ? lakes[0] : lakes[1];
-          const afloat = Math.hypot(lx, lz - lake.z) < 4;
-          const x = lx * LAND + (id === 11 ? 8.4 : afloat ? 0 : 2.4);
-          const z = lz * LAND + (id === 11 ? -0.4 : afloat ? 0 : 0.1);
-          const lift = root.StudioPreview?.MEDIA?.[id]?.labelLift;
-          label.position.set(x, stood(lx, lz) + (lift != null ? lift : id === 11 ? 1.9 : afloat ? 2.15 : 2.45), z);
-          group.add(label);
-        });
+    // Fixed, two-sided text planes, like the floating passage in the reference.
+    // Glyphs write depth; transparent pixels do not cover nearer artwork.
+    const labels = [];
+    // Layout samples. Replace individual entries in workCopy when artist texts arrive.
+    const sampleCopy = {
+      bio: '일상의 사물과 풍경에 남은 작은 흔적을 관찰합니다. 이미지와 움직임, 소리를 엮어 익숙한 감각을 낯설게 바라보는 작업을 합니다.',
+      description: '〈잔물결의 기록〉은 지나간 시간이 사물의 표면에 어떻게 남아 있는지 살펴보는 작업이다. 물 위에 떠 있는 이미지들은 작가가 매일 같은 길을 걸으며 수집한 장면에서 출발한다. 비에 젖은 보도블록, 창문에 겹쳐진 나뭇가지, 누군가 놓고 간 컵처럼 쉽게 지나칠 수 있는 풍경을 천천히 바라보고, 그 안의 선과 색을 분리해 새로운 움직임으로 연결했다. 관람자가 가까이 다가가면 멈춰 있던 장면에 작은 변화가 생긴다. 이미지는 흐려지거나 서로 포개지고, 짧은 소리는 물결처럼 번졌다가 사라진다. 같은 위치로 돌아와도 이전과 똑같은 장면을 만날 수는 없다. 이 작업에서 물은 이미지를 담는 배경이자 기억이 변하는 속도를 보여주는 표면이다. 관람자는 정해진 순서 없이 공간을 걸으며 자신이 머문 시간만큼 서로 다른 풍경을 만나게 된다. 잠시 멈춰 서거나 방향을 바꾸는 사소한 선택도 작품의 일부가 된다. 그렇게 모인 움직임은 기록으로 고정되지 않은 채, 다음 관람자가 들어올 때까지 조용히 이어진다.'
+    };
+    // Example: 4: {bio: '작가 소개', description: '작품 설명'} (80 / 500 characters including spaces).
+    const workCopy = {};
+    const labelReady = Promise.all([
+      document.fonts.load('500 28px Pretendard'),
+      document.fonts.load('700 72px Pretendard')
+    ]);
+    loader.manager.itemStart('studio-label-font');
+    labelReady.catch(() => {}).then(() => {
+      // Reuse identical copy textures across labels; the sample text is drawn only once.
+      const textTextures = new Map();
+      const pad = 8, bodySize = 28, lineHeight = 48;
+      function textBlock(text, width, size = bodySize, weight = 500) {
+        const key = JSON.stringify([text, width, size, weight]);
+        if (textTextures.has(key)) return textTextures.get(key);
+        const sheet = document.createElement('canvas');
+        const ink = sheet.getContext('2d');
+        const font = weight + ' ' + size + 'px Pretendard';
+        ink.font = font;
+        const lines = [];
+        for (const paragraph of text.split('\n')) {
+          let line = '';
+          for (const word of paragraph.trim().split(/\s+/)) {
+            const candidate = line ? line + ' ' + word : word;
+            if (ink.measureText(candidate).width <= width) { line = candidate; continue; }
+            if (line) { lines.push(line); line = ''; }
+            // Keep ordinary words together; only split a word longer than its column.
+            for (const letter of word) {
+              if (line && ink.measureText(line + letter).width > width) { lines.push(line); line = ''; }
+              line += letter;
+            }
+          }
+          lines.push(line);
+        }
+        const metrics = ink.measureText(size === bodySize ? '가나다' : text);
+        const ascent = Math.ceil(metrics.actualBoundingBoxAscent || size * .8);
+        const descent = Math.ceil(metrics.actualBoundingBoxDescent || size * .15);
+        const contentHeight = ascent + descent + (lines.length - 1) * lineHeight;
+        sheet.width = width + pad * 2;
+        sheet.height = contentHeight + pad * 2;
+        ink.font = font; ink.fillStyle = '#000'; ink.textAlign = 'left'; ink.textBaseline = 'alphabetic';
+        lines.forEach((line, row) => ink.fillText(line, pad, pad + ascent + row * lineHeight));
+        const texture = new T.CanvasTexture(sheet);
+        texture.colorSpace = T.SRGBColorSpace;
+        texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+        const block = {texture, width: sheet.width, height: sheet.height, contentHeight};
+        textTextures.set(key, block);
+        return block;
+      }
+      SITES.forEach(([lx, lz, id]) => {
+        const copy = workCopy[id] || sampleCopy;
+        const columns = [
+          {x: 0, block: textBlock(String(id), 104, 72, 700)},
+          {x: 132, block: textBlock(copy.bio, 316)},
+          {x: 530, block: textBlock(copy.description, 600)}
+        ];
+        // Keep the original Korean glyph size in world units, including work 1's scale.
+        const pixelsPerUnit = id === 1 ? 325 : 240;
+        const label = new T.Group();
+        label.name = 'work-label-' + id;
+        label.rotation.y = 0.20;
+        const front = new T.Group(), back = new T.Group();
+        back.rotation.y = Math.PI;
+        // Mirror the complete layout on the back so number → bio → description still reads left to right.
+        const layoutWidth = 1130 / pixelsPerUnit;
+        back.position.x = layoutWidth;
+        for (const {x, block} of columns) {
+          const material = new T.MeshBasicMaterial({map: block.texture, transparent: true, alphaTest: .08,
+            depthTest: true, depthWrite: true, fog: false, toneMapped: false, side: T.FrontSide});
+          const shape = new T.PlaneGeometry(block.width / pixelsPerUnit, block.height / pixelsPerUnit);
+          for (const side of [front, back]) {
+            const plane = new T.Mesh(shape, material);
+            plane.position.set((x + block.width / 2 - pad) / pixelsPerUnit, (pad - block.height / 2) / pixelsPerUnit, 0);
+            plane.userData.preview = id;
+            side.add(plane);
+          }
+        }
+        label.add(front, back);
+        const lake = lz < 0 ? lakes[0] : lakes[1];
+        const afloat = Math.hypot(lx, lz - lake.z) < 4;
+        const x = lx * LAND + (id === 11 ? 8.4 : afloat ? 0 : 2.4);
+        const z = lz * LAND + (id === 11 ? -0.4 : afloat ? 0 : 0.1);
+        const lift = root.StudioPreview?.MEDIA?.[id]?.labelLift;
+        const textHeight = Math.max(...columns.map(column => column.block.contentHeight)) / pixelsPerUnit;
+        let floor = stood(lx, lz);
+        for (let i = 0; i <= 8; i++) {
+          const span = layoutWidth * i / 8;
+          const y = surfaceLocal((x + span * Math.cos(.20)) / LAND, (z - span * Math.sin(.20)) / LAND);
+          if (Number.isFinite(y)) floor = Math.max(floor, y);
+        }
+        const top = Math.max(stood(lx, lz) + (lift ?? (id === 11 ? 1.9 : afloat ? 2.15 : 2.45)), floor + textHeight + .55);
+        label.position.set(x, top, z);
+        labels.push(label); group.add(label);
       });
+    }).finally(() => loader.manager.itemEnd('studio-label-font'));
+
+    function waterAt(x, z, bodyY) {
+      if (bodyY > waterLevel + 0.35) return null;
+      const [lx, lz] = localOf(x, z);
+      return lakes.find(lake => Math.hypot(lx, lz - lake.z) < shoreRadius(lake, Math.atan2(lz - lake.z, lx))) || null;
+    }
+    function waterExitPoint(x, z, bodyY) {
+      const lake = waterAt(x, z, bodyY);
+      if (!lake) return null;
+      const [lx, lz] = localOf(x, z);
+      const startAngle = Math.atan2(lz - lake.z, lx);
+      let best = null, bestDistance = Infinity;
+      for (let i = 0; i < 32; i++) {
+        const angle = startAngle + i * Math.PI / 16;
+        for (const margin of [6, 10, 16]) {
+          const radius = shoreRadius(lake, angle) + margin;
+          const wx = EIGHT.x + Math.cos(angle) * radius * LAND;
+          const wz = EIGHT.z + (lake.z + Math.sin(angle) * radius) * LAND;
+          const y = sample(wx, wz);
+          const distance = Math.hypot(wx - x, wz - z);
+          if (Number.isFinite(y) && y > waterLevel + 0.25 && distance < bestDistance) {
+            best = {x:wx, y, z:wz, waterLevel}; bestDistance = distance;
+          }
+        }
+      }
+      return best;
     }
 
     const mapSites = SITES.map(([lx, lz, id]) => ({id, x: lx, z: lz}));
@@ -481,6 +588,10 @@
 
     return {
       group,
+      labels,
+      waterAt,
+      waterExitPoint,
+      pause() { endingLake.pause?.(); dropletLake.pause?.(); },
       eight: EIGHT,
       mounts,
       spawn,
@@ -504,6 +615,7 @@
           water.userData.grazing = eye < band && over;
           water.visible = !water.userData.grazing;
         }
+        if (hidden) { endingLake.pause?.(); dropletLake.pause?.(); return; }
         endingLake.update(now * 0.001, x, z, bodyY, camera);
         dropletLake.update(now * 0.001, x, z, bodyY, camera);
         latest.x = x;
@@ -732,7 +844,11 @@
     }
     const marks = opts.sites.map(site => {
       const spot = labelSpot(site);
-      const g = el('g', {class: spot.lake ? 'stop on-lake' : 'stop'}, layer);
+      const g = el('g', {class: spot.lake ? 'stop on-lake' : 'stop', role:'button', tabindex:'0', 'aria-label':site.id + '번 작품으로 날아가기'}, layer);
+      const travel = () => { const [x,z] = opts.worldOf(site.x,site.z); root.STUDIO_TRAVEL?.(x,z); };
+      g.addEventListener('click', event => { event.stopPropagation(); travel(); });
+      g.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); travel(); } });
+      el('circle', {r:'9', fill:'transparent'}, g);
       el('circle', {class: 'near-ring', r: '7'}, g);
       const label = el('text', {class: 'stop-number', y: '2.7'}, g);
       label.textContent = String(site.id);

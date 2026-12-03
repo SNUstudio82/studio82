@@ -379,11 +379,40 @@
     };
     // Example: 4: {bio: '작가 소개', description: '작품 설명'} (80 / 500 characters including spaces).
     const workCopy = {
+      // 박주찬 〈풀어 읽기 Unravel〉 — assets/박주찬/작품정보.txt
+      4: {
+        bio: '한글의 짜임을 규칙과 코드로 다시 짜며, 글자가 읽히는 조건을 실험하는 디자이너입니다.',
+        description: '「풀어 읽기 Unravel」은 한글 낱말을 3×3 큐브의 여섯 면에 새긴 뒤, 큐브를 돌려 암호화하고 다시 읽어 내는 해독 놀이입니다. 관람자가 글자 수를 골라 낱말을 뽑으면 글자는 가려지고, 숨겨진 열쇠만큼 줄이 돌아가 암호문이 됩니다. 암호화가 시작되면 큐브는 상하좌우로 끊임없이 구르며 섞이지만, 조각은 하나도 사라지지 않고 자리와 방향만 바뀝니다. 관람자는 흩어진 획을 보고 원래 글자를 짐작해 적고, 틀리면 자리마다 초성 · 중성 · 종성 중 무엇이 맞았는지 알려 줍니다. 맞히면 열쇠를 거꾸로 돌려 평문이 돌아옵니다. 네모 틀은 그대로 두고 틀 안의 질서만 다시 짜는 회전은 읽기를 지우지 않고 잠시 접어 둡니다. 글자가 어디까지 흐트러져도 읽히는지, 우리는 무엇을 보고 글자를 알아보는지를 묻는 작업입니다.'
+      },
+      // 이시은 〈Paint by Numbers〉 — assets/이시은/이시은_작업관련 내용.docx
       6: {
         bio: '이시은은 충분히 발달한 기술이 마법처럼 보이는 순간, 그 이면에서 흐려지는 인간의 위치에 주목한다.',
         description: '〈Paint by Numbers〉는 길찾기 앱의 경로 안내 데이터를 네모로직 형식으로 시각화한 작업이다. 목적지는 사용자가 입력하지만 경로는 시스템이 계산하고, 사람은 그 안내에 따라 움직인다. 작업은 이 관계를 숫자가 그림을 결정하는 네모로직의 구조로 옮긴다. 안내 문장은 거리에 따라 칸으로 변환되며, 각 칸의 모양은 마지막 명령 이후 경과한 시간으로 정해진다. 칸은 순서대로 놓이는데, 명령 직후의 칸은 바로 옆에, 경과 시간이 긴 칸은 더 멀리 놓인다. 그 결과 안내가 잦은 구간은 밀집되고, 안내가 없는 구간은 흩어진다. 배치는 경로 데이터에 의해 결정되므로, 같은 경로는 항상 같은 이미지를 만든다.'
+      },
+      // 박동원 〈소리 매듭〉 — assets/박동원/작품정보.txt
+      10: {
+        bio: '이것저것 찔러보는 것을 좋아하는 미디어작가. 음악 교육은 받아본 적 없지만 특이한 음을 만드는 데 관심을 갖고 있다.',
+        description: '신디사이저는 사용자가 원하는 소리를 만드는 전자 음악도구이다. 조작은 대부분 화면이나 기계 위의 숫자와 눈금을 조절하는 방식으로 이루어지는데, 이러한 구조는 전문가에게는 정밀한 통제 수단이 되지만, 비전문가에게는 사운드 제작의 장벽으로 작용한다. 비전문가는 ‘따뜻한 소리’, ‘거친 소리’처럼 사운드를 감각의 말로 떠올리지만, 숫자와 눈금 중심의 인터페이스는 그 감각을 표현하기 위해 어느 파라미터를 움직여야 하는지 직관적으로 보여주지 않는다. 따라서, 누구나가 직관적으로 소리를 이해하고 조작할 수 있도록 재생되는 소리의 성질과 재질과 굵기, 투명도를 지닌 비주얼라이저를 제안하고자 한다.'
       }
     };
+    // Mirrors js/previews/stage.js: where each work's plate (and anything beside it) ends on the right,
+    // relative to its site, in world units.
+    const LABEL_GAP = 0.6;
+    function artworkRight(id, afloat) {
+      const entry = root.StudioPreview?.MEDIA?.[id];
+      const media = !!(entry && (entry.poster || entry.video));
+      const centre = afloat ? 0 : -1.55;
+      if (!media && (id - 1) % 3 === 2) return centre + 0.31;
+      const width = entry?.width || 5.68;
+      const height = width / (entry?.aspect || 1.42 / 1.02);
+      let right = centre + width / 2 + (entry?.glass ? 0.16 : 0);
+      if (entry?.overlay) {
+        const base = entry.overlay.square === false ? width : Math.min(width, height);
+        right = Math.max(right, centre + base * (entry.overlay.scale ?? 1) / 2);
+      }
+      if (entry?.piece) right = Math.max(right, centre + (entry.piece.at?.[0] ?? 3) + (entry.piece.size || 1.5) / 2);
+      return right;
+    }
     const labelReady = Promise.all([
       document.fonts.load('500 28px Pretendard'),
       document.fonts.load('700 72px Pretendard')
@@ -461,7 +490,10 @@
         label.add(front, back);
         const lake = lz < 0 ? lakes[0] : lakes[1];
         const afloat = Math.hypot(lx, lz - lake.z) < 4;
-        const x = lx * LAND + (id === 11 ? 8.4 : afloat ? 0 : 2.4);
+        // Start the text past the artwork's right edge so the plate, its glass,
+        // overlay and side piece never overlap the label.
+        const clear = artworkRight(id, afloat);
+        const x = lx * LAND + (id === 11 ? 8.4 : Math.max(afloat ? 0 : 2.4, clear + LABEL_GAP));
         const z = lz * LAND + (id === 11 ? -0.4 : afloat ? 0 : 0.1);
         const lift = root.StudioPreview?.MEDIA?.[id]?.labelLift;
         const textHeight = Math.max(...columns.map(column => column.block.contentHeight)) / pixelsPerUnit;

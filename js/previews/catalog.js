@@ -6,7 +6,7 @@
 //   aspect : 판 비율 (생략하면 포스터 이미지 비율을 그대로 씀)
 //   width  : 판 가로 길이 (생략하면 5.68). 세로 영상은 좁게, 여러 점을 나란히 둔 판은 넓게.
 //   foot   : 판 아래쪽이 바닥(물 위 전시는 수면)에서 떠 있는 높이 (생략하면 땅 위 0.45, 물 위 3.05)
-//   labelLift : 번호 라벨을 띄울 높이. 넓은 판이 옆 라벨을 가릴 때 판 위로 올립니다.
+//   labelLift : 글자 라벨 높이를 직접 정할 때만 씁니다. 라벨은 판 오른쪽 끝(유리판·오버레이·옆 작품 포함) 바깥에 자동으로 놓입니다.
 //   hear   : [소리가 들리기 시작하는 거리, 가장 크게 들리는 거리]. 생략하면 [12, 4].
 //   투명 배경 영상(VP9 알파 webm)과 투명 PNG 포스터도 그대로 쓸 수 있습니다.
 // 등록하지 않은 번호는 지금처럼 임시 그림(image / clip / solid)으로 표시됩니다.
@@ -60,7 +60,7 @@
     // work-05-coffee-trace.webm (1152x360, VP9 알파)으로 다시 만듭니다. 디코더는 1개만 씁니다.
     // 카드가 투명이라 지형 위에서 글자가 묻히지 않게, 카드 모양 그대로 반투명 유리판(glass)을 뒤에 깝니다.
     // cards: 이미지 기준 [왼, 위, 오른, 아래] 비율(0~1), radius: 모서리 반경(월드 단위).
-    5: {poster: 'work-05-coffee-trace.png', video: 'work-05-coffee-trace.webm', aspect: 3.2, width: 10.4, foot: 0.9, labelLift: 4.4, videoFlipX: false,
+    5: {poster: 'work-05-coffee-trace.png', video: 'work-05-coffee-trace.webm', aspect: 3.2, width: 10.4, foot: 0.9, videoFlipX: false,
       overlay: {image: '손예서_메인이미지.svg', scale: 1.9, lift: 2.0, opacity: 0.98, square: true},
       glass: {cards: [[0.0093, 0.0297, 0.3027, 0.9688], [0.3530, 0.0297, 0.6465, 0.9688], [0.6968, 0.0297, 0.9902, 0.9688]], radius: 0.11}},
     // 이시은 〈Paint by Numbers〉: 가까이서 네모로직의 작은 숫자까지 보이도록 원본 폭을 사용합니다.

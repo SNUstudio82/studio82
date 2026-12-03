@@ -15,13 +15,13 @@
   'use strict';
 
   const MEDIA = {
-    // 조한진 〈RhythmicVisual v12-lite〉: 일곱 개의 12/3 리듬 커브. 영상이 아니라 작품 코드가 판 위에서 실시간으로 그려집니다.
+    // 조한진 〈RhythmicVisual v12-lite〉(12번, 북쪽 끝): 일곱 개의 12/3 리듬 커브. 영상이 아니라 작품 코드(웹 HTML 버전)가 판 위에서 실시간으로 그려집니다.
     //   live   : 가까이 가면 불러오는 실시간 모듈 (js/previews/ 기준). 작가 원본은 assets/조한진/rhythm_visualiser_lite/.
     //   poster : 멀리서 보이는 정지 화면 (원본을 그대로 실행해 찍은 한 장면, 투명 배경).
     //   hear   : 소리(징)가 들리기 시작하는 거리 / 가장 크게 들리는 거리. 사이트 소리 버튼이 꺼져 있으면 무음.
-    //   배경이 투명한 작업이라 원본이 놓이던 밝은 화면 대신 반투명 유리판(glass)을 뒤에 깝니다.
-    1: {poster: 'work-01-rhythm.png', live: 'rhythm-live.js', width: 4.2, hear: [14, 5],
-      glass: {cards: [[0, 0, 1, 1]], radius: 0.12}},
+    //   작가 요청으로 유리판 없이 투명 배경 그대로 둡니다. 클릭하면 작가의 웹 버전이 새 창으로 열립니다.
+    12: {poster: 'work-01-rhythm.png', live: 'rhythm-live.js', width: 4.2, hear: [14, 5],
+      link: 'https://rhythm-visualiser-lite.vercel.app'},
     // 박주찬 〈풀어 읽기 Unravel〉: 대표 이미지 판 + 판 왼쪽에 떠서 구르는 3×3 글자 큐브 (작가가 만든 glb, 10초 반복). 오른쪽은 번호 라벨 자리.
     //   piece : 판 옆에 세우는 3D 작품. size 는 큐브 한 변 길이, at 은 판 중심 기준 [오른쪽, 높이, 앞] 위치.
     //   큐브는 멀리서는 암호문 자세로 멈춰 있고, 가까이 가면(영상이 재생되는 거리) 구르며 평문으로 풀립니다.

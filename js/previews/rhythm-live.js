@@ -1,4 +1,4 @@
-// 조한진 〈RhythmicVisual v12-lite〉 drawn live on its plate at exhibition 1.
+// 조한진 〈RhythmicVisual v12-lite〉 drawn live on its plate at exhibition 12.
 //
 // The artist's own code runs unchanged from assets/조한진/rhythm_visualiser_lite
 // (model, renderer, shaders, jing, settings). This file only does what its
@@ -53,14 +53,37 @@ function precompute(views) {
 }
 
 const BASE = new URL('../../assets/조한진/rhythm_visualiser_lite/', import.meta.url);
-// The poster (assets/work-01-rhythm.png) was taken from the piece at this shape.
-const WIDTH = 540, HEIGHT = 656;
+// The view the piece is framed in: the original's front view at this window shape.
+const FRAME_W = 540, FRAME_H = 656;
+// On a transparent plate the edge of the picture shows, so the plate is a square
+// window (same pixels per unit as the frame above) round the jing's big circle at
+// its widest (1.3 × the front curve's radius, renderer.js), plus this margin in px.
+// The frame alone cut that circle off at the top and sides.
+const RING_MARGIN = 18;
+let WIDTH = FRAME_W, HEIGHT = FRAME_H;
 const FPS = 30;
 // renderer.js render() builds every curve with this budget; building ahead must match it.
 const BUDGET = 1200;
 
 // The window-sized resize of the original, held at the plate's fixed size.
 class FieldView extends View {
+  frame(views) {
+    // Frame exactly as the original does in a FRAME_W × FRAME_H window…
+    this.width = FRAME_W; this.height = FRAME_H;
+    this.perspective.aspect = FRAME_W / FRAME_H;
+    this.perspective.clearViewOffset();
+    super.frame(views);
+    // …then widen the window (not the camera) to hold the whole ring.
+    const front = views.at(-1), r = 1.3 * front.g.radius;
+    const px = p => { const c = this.world(p, front).project(this.camera); return [(c.x + 1) * FRAME_W / 2, (1 - c.y) * FRAME_H / 2]; };
+    const [cx, cy] = px([0, 0, 0]);
+    const reach = Math.max(...[[r, 0, 0], [-r, 0, 0], [0, r, 0], [0, -r, 0]].map(p => { const [x, y] = px(p); return Math.hypot(x - cx, y - cy); }));
+    const half = Math.ceil(reach + RING_MARGIN);
+    WIDTH = HEIGHT = half * 2;
+    this.perspective.setViewOffset(FRAME_W, FRAME_H, cx - half, cy - half, WIDTH, HEIGHT);
+    this.camera.updateMatrixWorld();
+    this.width = this.height = 0; // resize() sets the real plate size
+  }
   resize() {
     if (this.width === WIDTH && this.height === HEIGHT) return false;
     this.width = WIDTH; this.height = HEIGHT;
@@ -69,11 +92,18 @@ class FieldView extends View {
     for (const t of [this.sceneTarget, this.specTarget]) t?.dispose();
     this.sceneTarget = this.target(WIDTH, HEIGHT, this.samples);
     this.specTarget = null;
-    this.perspective.aspect = WIDTH / HEIGHT;
+    // The frame's aspect: the view offset above cuts the plate's window out of it.
+    this.perspective.aspect = FRAME_W / FRAME_H;
     this.perspective.updateProjectionMatrix();
     this.updateOrtho();
     this.historyKey = '';
     return true;
+  }
+  // Stroke widths follow the frame's scale, as in the original.
+  project(p) {
+    const out = super.project(p);
+    if (out && this.camera.view?.enabled) out.scale *= FRAME_H / this.height;
+    return out;
   }
 }
 
@@ -194,6 +224,9 @@ export function create() {
     view = new FieldView(glCanvas, shader);
     view.controls.enabled = false;
     view.frame(views);
+    // Size everything to the plate now, so the curves built ahead match the first render.
+    view.resize();
+    canvas.width = WIDTH; canvas.height = HEIGHT;
   })().catch(error => { failed = true; console.warn('rhythm visualiser', error); });
 
   return {

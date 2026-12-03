@@ -395,6 +395,17 @@
         description: '신디사이저는 사용자가 원하는 소리를 만드는 전자 음악도구이다. 조작은 대부분 화면이나 기계 위의 숫자와 눈금을 조절하는 방식으로 이루어지는데, 이러한 구조는 전문가에게는 정밀한 통제 수단이 되지만, 비전문가에게는 사운드 제작의 장벽으로 작용한다. 비전문가는 ‘따뜻한 소리’, ‘거친 소리’처럼 사운드를 감각의 말로 떠올리지만, 숫자와 눈금 중심의 인터페이스는 그 감각을 표현하기 위해 어느 파라미터를 움직여야 하는지 직관적으로 보여주지 않는다. 따라서, 누구나가 직관적으로 소리를 이해하고 조작할 수 있도록 재생되는 소리의 성질과 재질과 굵기, 투명도를 지닌 비주얼라이저를 제안하고자 한다.'
       }
     };
+    // 작가 이름과 작품명: 라벨 가운데 열(작가 소개) 맨 위에 굵게 표시합니다.
+    // 정보를 받지 못한 번호는 비워 두면 이름 없이 소개만 나옵니다.
+    const workCredit = {
+      2: {artist: '권지영', title: '그날의 일몰'},
+      3: {artist: '김은진', title: '물방울: The Captured Moment'},
+      4: {artist: '박주찬', title: '풀어 읽기 (Unravel)'},
+      5: {artist: '손예서', title: 'Coffee Trace'},
+      6: {artist: '이시은', title: 'Paint by Numbers'},
+      10: {artist: '박동원', title: '소리 매듭'},
+      12: {artist: '조한진', title: 'RhythmicVisual v12-lite'}
+    };
     // Mirrors js/previews/stage.js: where each work's plate (and anything beside it) ends on the right,
     // relative to its site, in world units.
     const LABEL_GAP = 0.6;
@@ -415,6 +426,7 @@
     }
     const labelReady = Promise.all([
       document.fonts.load('500 28px Pretendard'),
+      document.fonts.load('700 34px Pretendard'),
       document.fonts.load('700 72px Pretendard')
     ]);
     loader.manager.itemStart('studio-label-font');
@@ -444,7 +456,7 @@
           }
           lines.push(line);
         }
-        const metrics = ink.measureText(size === bodySize ? '가나다' : text);
+        const metrics = ink.measureText(/^\d+$/.test(text) ? text : '가나다');
         const ascent = Math.ceil(metrics.actualBoundingBoxAscent || size * .8);
         const descent = Math.ceil(metrics.actualBoundingBoxDescent || size * .15);
         const contentHeight = ascent + descent + (lines.length - 1) * lineHeight;
@@ -461,11 +473,19 @@
       }
       SITES.forEach(([lx, lz, id]) => {
         const copy = workCopy[id] || sampleCopy;
+        const credit = workCredit[id];
         const columns = [
-          {x: 0, block: textBlock(String(id), 104, 72, 700)},
-          {x: 132, block: textBlock(copy.bio, 316)},
-          {x: 530, block: textBlock(copy.description, 600)}
+          {x: 0, y: 0, block: textBlock(String(id), 104, 72, 700)},
+          {x: 530, y: 0, block: textBlock(copy.description, 600)}
         ];
+        // Artist name, then the title in 〈〉, above the bio in the middle column.
+        let bioTop = 0;
+        if (credit) {
+          const heading = textBlock(credit.artist + '\n〈' + credit.title + '〉', 316, 34, 700);
+          columns.push({x: 132, y: 0, block: heading});
+          bioTop = heading.contentHeight + 30;
+        }
+        columns.push({x: 132, y: bioTop, block: textBlock(copy.bio, 316)});
         // Keep the original Korean glyph size in world units, including work 1's scale.
         const pixelsPerUnit = id === 1 ? 325 : 240;
         const label = new T.Group();
@@ -476,13 +496,13 @@
         // Mirror the complete layout on the back so number → bio → description still reads left to right.
         const layoutWidth = 1130 / pixelsPerUnit;
         back.position.x = layoutWidth;
-        for (const {x, block} of columns) {
+        for (const {x, y, block} of columns) {
           const material = new T.MeshBasicMaterial({map: block.texture, transparent: true, alphaTest: .08,
             depthTest: true, depthWrite: true, fog: false, toneMapped: false, side: T.FrontSide});
           const shape = new T.PlaneGeometry(block.width / pixelsPerUnit, block.height / pixelsPerUnit);
           for (const side of [front, back]) {
             const plane = new T.Mesh(shape, material);
-            plane.position.set((x + block.width / 2 - pad) / pixelsPerUnit, (pad - block.height / 2) / pixelsPerUnit, 0);
+            plane.position.set((x + block.width / 2 - pad) / pixelsPerUnit, (pad - y - block.height / 2) / pixelsPerUnit, 0);
             plane.userData.preview = id;
             side.add(plane);
           }
@@ -496,7 +516,7 @@
         const x = lx * LAND + (id === 11 ? 8.4 : Math.max(afloat ? 0 : 2.4, clear + LABEL_GAP));
         const z = lz * LAND + (id === 11 ? -0.4 : afloat ? 0 : 0.1);
         const lift = root.StudioPreview?.MEDIA?.[id]?.labelLift;
-        const textHeight = Math.max(...columns.map(column => column.block.contentHeight)) / pixelsPerUnit;
+        const textHeight = Math.max(...columns.map(column => column.y + column.block.contentHeight)) / pixelsPerUnit;
         let floor = stood(lx, lz);
         for (let i = 0; i <= 8; i++) {
           const span = layoutWidth * i / 8;

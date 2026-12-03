@@ -384,6 +384,10 @@
         bio: '한글의 짜임을 규칙과 코드로 다시 짜며, 글자가 읽히는 조건을 실험하는 디자이너입니다.',
         description: '「풀어 읽기 Unravel」은 한글 낱말을 3×3 큐브의 여섯 면에 새긴 뒤, 큐브를 돌려 암호화하고 다시 읽어 내는 해독 놀이입니다. 관람자가 글자 수를 골라 낱말을 뽑으면 글자는 가려지고, 숨겨진 열쇠만큼 줄이 돌아가 암호문이 됩니다. 암호화가 시작되면 큐브는 상하좌우로 끊임없이 구르며 섞이지만, 조각은 하나도 사라지지 않고 자리와 방향만 바뀝니다. 관람자는 흩어진 획을 보고 원래 글자를 짐작해 적고, 틀리면 자리마다 초성 · 중성 · 종성 중 무엇이 맞았는지 알려 줍니다. 맞히면 열쇠를 거꾸로 돌려 평문이 돌아옵니다. 네모 틀은 그대로 두고 틀 안의 질서만 다시 짜는 회전은 읽기를 지우지 않고 잠시 접어 둡니다. 글자가 어디까지 흐트러져도 읽히는지, 우리는 무엇을 보고 글자를 알아보는지를 묻는 작업입니다.'
       },
+      5: {
+        bio: '일상에 작은 즐거움을 주는 커피의 다양한 맛과 경험을 작품으로 표현하고, 그 매력을 더 많은 사람들과 함께 나누고자 한다.',
+        description: '〈커피의 흔적〉은 무심코 지나치기 쉬운 한 잔의 경험을 시각적 흔적으로 남기는 작품이다. 커피는 겉으로 비슷한 갈색을 띠지만, 한 잔마다 서로 다른 맛과 경험을 담고 있다. 커피를 둘러싼 공간, 맛, 온도, 바디감 등의 경험은 색과 번짐, 크기가 각기 다른 커피링으로 표현된다. 이 작품을 통해 참여자들이 주변의 분위기와 커피의 다채로운 맛에 집중하고, 한 잔을 바라보는 시각과 경험이 더욱 풍부해지기를 바란다.'
+      },
       // 이시은 〈Paint by Numbers〉 — assets/이시은/이시은_작업관련 내용.docx
       6: {
         bio: '이시은은 충분히 발달한 기술이 마법처럼 보이는 순간, 그 이면에서 흐려지는 인간의 위치에 주목한다.',
@@ -401,7 +405,7 @@
       2: {artist: '권지영', title: '그날의 일몰'},
       3: {artist: '김은진', title: '물방울: The Captured Moment'},
       4: {artist: '박주찬', title: '풀어 읽기 (Unravel)'},
-      5: {artist: '손예서', title: 'Coffee Trace'},
+      5: {artist: '손예서', title: '커피의 흔적'},
       6: {artist: '이시은', title: 'Paint by Numbers'},
       10: {artist: '박동원', title: '소리 매듭'},
       12: {artist: '조한진', title: 'RhythmicVisual v12-lite'}
@@ -413,16 +417,19 @@
       const entry = root.StudioPreview?.MEDIA?.[id];
       const media = !!(entry && (entry.poster || entry.video));
       const centre = afloat ? 0 : -1.55;
+      const piece = entry?.piece;
+      const pieceRight = piece ? centre + (piece.at?.[0] ?? 3) + (piece.size || 1.5) / 2 : -Infinity;
+      // Allow room for the corners of a freestanding cube as it turns.
+      if (piece && !media) return centre + (piece.at?.[0] ?? 3) + (piece.size || 1.5) * Math.sqrt(3) / 2;
       if (!media && (id - 1) % 3 === 2) return centre + 0.31;
       const width = entry?.width || 5.68;
       const height = width / (entry?.aspect || 1.42 / 1.02);
-      let right = centre + width / 2 + (entry?.glass ? 0.16 : 0);
+      let right = centre + width / 2;
       if (entry?.overlay) {
         const base = entry.overlay.square === false ? width : Math.min(width, height);
         right = Math.max(right, centre + base * (entry.overlay.scale ?? 1) / 2);
       }
-      if (entry?.piece) right = Math.max(right, centre + (entry.piece.at?.[0] ?? 3) + (entry.piece.size || 1.5) / 2);
-      return right;
+      return Math.max(right, pieceRight);
     }
     const labelReady = Promise.all([
       document.fonts.load('500 28px Pretendard'),
@@ -510,12 +517,16 @@
         label.add(front, back);
         const lake = lz < 0 ? lakes[0] : lakes[1];
         const afloat = Math.hypot(lx, lz - lake.z) < 4;
-        // Start the text past the artwork's right edge so the plate, its glass,
+        const entry = root.StudioPreview?.MEDIA?.[id];
+        const standalone = entry?.piece && !entry.poster && !entry.video ? entry.piece : null;
+        // Start the text past the artwork's right edge so the plate,
         // overlay and side piece never overlap the label.
-        const clear = artworkRight(id, afloat);
-        const x = lx * LAND + (id === 11 ? 8.4 : Math.max(afloat ? 0 : 2.4, clear + LABEL_GAP));
-        const z = lz * LAND + (id === 11 ? -0.4 : afloat ? 0 : 0.1);
-        const lift = root.StudioPreview?.MEDIA?.[id]?.labelLift;
+        const clear = artworkRight(id, afloat) + LABEL_GAP;
+        const labelX = standalone ? clear : Math.max(afloat ? 0 : 2.4, clear);
+        const labelZ = standalone ? (standalone.at?.[2] ?? 0.4) + (afloat ? 0 : 0.15) : afloat ? 0 : 0.1;
+        const x = lx * LAND + (id === 11 ? 8.4 : labelX);
+        const z = lz * LAND + (id === 11 ? -0.4 : labelZ);
+        const lift = entry?.labelLift;
         const textHeight = Math.max(...columns.map(column => column.y + column.block.contentHeight)) / pixelsPerUnit;
         let floor = stood(lx, lz);
         for (let i = 0; i <= 8; i++) {
@@ -905,7 +916,7 @@
     const marks = opts.sites.map(site => {
       const spot = labelSpot(site);
       const g = el('g', {class: spot.lake ? 'stop on-lake' : 'stop', role:'button', tabindex:'0', 'aria-label':site.id + '번 작품으로 날아가기'}, layer);
-      const travel = () => { const [x,z] = opts.worldOf(site.x,site.z); root.STUDIO_TRAVEL?.(x,z); };
+      const travel = () => { const [x,z] = opts.worldOf(site.x,site.z); root.STUDIO_TRAVEL?.(x,z,site.id); };
       g.addEventListener('click', event => { event.stopPropagation(); travel(); });
       g.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); travel(); } });
       el('circle', {r:'9', fill:'transparent'}, g);

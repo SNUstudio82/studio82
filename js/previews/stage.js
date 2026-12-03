@@ -50,47 +50,34 @@
 
     const PLATE_WIDTH = 5.68;
 
-    // Frosted glass cards behind a transparent work: one quad, one cheap shader. No real
-    // backdrop blur (that would need an extra render pass); a milky body, a brighter top,
-    // a diagonal sheen, a fine frost grain, a bright inner rim and a soft drop shadow
-    // carry the look.
-    function glassPanel(spec, width, height) {
-      const pad = 0.16;
+    // A single opaque draw covers the card shapes. Offset depth keeps it behind
+    // the coplanar artwork regardless of which side is viewed.
+    function whiteCardBackdrop(spec, geometry, width, height) {
       const cards = spec.cards.slice(0, 4).map(([u0, v0, u1, v1]) => new T.Vector4(
         ((u0 + u1) / 2 - 0.5) * width, (0.5 - (v0 + v1) / 2) * height, (u1 - u0) / 2 * width, (v1 - v0) / 2 * height));
       while (cards.length < 4) cards.push(new T.Vector4(0, 0, 0, 0));
       const material = new T.ShaderMaterial({
-        transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false, forceSinglePass: true,
+        side: T.DoubleSide, toneMapped: false,
+        polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
         uniforms: {cards: {value: cards}, count: {value: Math.min(4, spec.cards.length)}, radius: {value: spec.radius || 0.1}},
         vertexShader: `varying vec2 vPos;
           void main(){vPos=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
         fragmentShader: `varying vec2 vPos; uniform vec4 cards[4]; uniform int count; uniform float radius;
           float box(vec2 p, vec2 b, float r){vec2 q=abs(p)-b+r;return length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;}
-          float grain(vec2 p){return fract(sin(dot(floor(p),vec2(12.9898,78.233)))*43758.5453);}
           void main(){
-            float d=1e3; vec2 local=vec2(0.0);
+            float d=1e3;
             for(int i=0;i<4;i++){
               if(i>=count) break;
-              float di=box(vPos-cards[i].xy,cards[i].zw,radius);
-              if(di<d){d=di;local=(vPos-cards[i].xy)/cards[i].zw;}
+              d=min(d,box(vPos-cards[i].xy,cards[i].zw,radius));
             }
-            float inside=1.0-smoothstep(-0.008,0.008,d);
-            float rim=(1.0-smoothstep(0.0,0.035,-d))*inside;
-            float sheen=(1.0-smoothstep(0.0,0.42,abs(local.x*0.55-local.y*0.85+0.35)))*0.09;
-            float body=0.5+0.12*(local.y*0.5+0.5)+(grain(vPos*260.0)-0.5)*0.035;
-            vec3 colour=mix(vec3(0.955,0.972,0.982),vec3(1.0),clamp(rim*0.85+sheen*2.0,0.0,1.0));
-            float alpha=inside*(body+sheen)+rim*0.3;
-            float shadow=(1.0-inside)*0.11*exp(-max(d,0.0)/0.07);
-            colour=mix(colour,vec3(0.15,0.21,0.24),shadow/max(alpha+shadow,1e-4));
-            gl_FragColor=vec4(colour,min(1.0,alpha+shadow));
+            if(d>0.0) discard;
+            gl_FragColor=vec4(1.0);
           }`
       });
-      const glass = new T.Mesh(new T.PlaneGeometry(width + pad * 2, height + pad * 2), material);
-      glass.name = 'preview-glass';
-      // Just behind the work: the plate is turned half a revolution, so its local +z faces away.
-      glass.position.z = -0.025;
-
-      return glass;
+      const backdrop = new T.Mesh(geometry, material);
+      backdrop.name = 'preview-white-cards';
+      backdrop.raycast = () => {};
+      return backdrop;
     }
 
     for (const mount of opts.mounts) {
@@ -128,6 +115,10 @@
             root.STUDIO_CLING = api.makeCling(T, model);
           });
         }).catch(error => console.warn(error));
+      } else if (work.kind === 'piece') {
+        mesh = new T.Group();
+        mesh.userData.height = work.piece.size;
+        foot = work.foot ?? (afloat ? 3.05 : 0.45);
       } else if (work.kind === 'solid') {
         const color = new T.Color().setStyle('hsl(' + ((work.id * 47) % 360) + ' 28% 42%)');
         material = new T.MeshStandardMaterial({color, roughness: 0.72, metalness: 0.02});
@@ -139,13 +130,19 @@
         const aspect = work.aspect || 1.42 / 1.02;
         const plateWidth = work.width || PLATE_WIDTH;
         const plateHeight = plateWidth / aspect;
-        mesh = new T.Mesh(new T.PlaneGeometry(plateWidth, plateHeight), material);
+        const geometry = new T.PlaneGeometry(plateWidth, plateHeight);
+        if (work.flipX) {
+          // The poster and live canvas share this plane, so both use the same orientation.
+          const uv = geometry.attributes.uv;
+          for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
+        }
+        mesh = new T.Mesh(geometry, material);
         // Works on the water float high like the lake work (7), clear of their number label.
         foot = work.foot != null ? work.foot : afloat ? 3.05 : 0.45;
         mesh.position.y = plateHeight * 0.5 + foot;
         // The panel keeps its mount's fixed direction in the exhibition.
 
-        if (work.glass) mesh.add(glassPanel(work.glass, plateWidth, plateHeight));
+        if (work.whiteCards) mesh.add(whiteCardBackdrop(work.whiteCards, geometry, plateWidth, plateHeight));
         if (work.overlay?.image) {
           textureLoader.load(work.overlay.image, tex => {
             tex.colorSpace = T.SRGBColorSpace;
@@ -168,6 +165,10 @@
               })
             );
             overlay.name = 'preview-overlay-' + work.id;
+            if (work.link) {
+              overlay.userData.preview = work.id;
+              overlay.userData.opensWorkLink = true;
+            }
             // Keep the artwork image floating above the piece on world Y, not pasted on the plate.
             const lift = Math.max(0.2, work.overlay.lift ?? 0.8);
             overlay.position.set(0, mesh.position.y + plateHeight * 0.5 + lift, 0);
@@ -191,15 +192,13 @@
       if (work.piece) addPiece(item);
     }
 
-    // ---- a 3D piece standing beside the plate (박주찬's cube) ---------
-    // The plate and its sculpture share a fixed world anchor. The sculpture's own
-    // animation runs on the exhibition clock, independent of camera movement.
+    // The piece's animation runs on the exhibition clock, independent of camera movement.
     function addPiece(item) {
       const spec = item.work.piece;
-      const holder = new T.Group();
+      const holder = item.plate ? new T.Group() : item.mesh;
       holder.name = 'preview-piece-' + item.work.id;
       holder.position.set(spec.at?.[0] ?? 3, (spec.at?.[1] ?? 1.6) + item.foot, spec.at?.[2] ?? 0.4);
-      item.group.add(holder);
+      if (item.plate) item.group.add(holder);
       api.loadGlb(T, spec.model).then(({scene, clips}) => {
         const box = new T.Box3().setFromObject(scene);
         const size = box.getSize(new T.Vector3());
@@ -208,6 +207,7 @@
         scene.traverse(part => {
           if (!part.isMesh) return;
           part.userData.preview = item.work.id;
+          if (item.work.link) part.userData.opensWorkLink = true;
           // The glyph faces sit only 0.0004 outside each cubie's body. From a distance the
           // depth buffer cannot tell the two apart and they flicker through each other
           // (the "static" on the faces), so the glyph faces always win the depth test.
@@ -232,17 +232,16 @@
       }).catch(error => console.warn(error));
     }
 
-    // Only while its preview plays does the piece move at all: roll and float. Otherwise it
-    // rests in its first pose (the cipher), its matrices frozen, and far off it is not drawn
-    // (the plate's picture already shows it), so it costs nothing until you come close.
+    // Freeze the last pose when the piece leaves view and hide it at a distance.
     const PIECE_FAR = 45;
+    const pieceBounds = new T.Sphere();
     function freezePiece(model, frozen) {
       // Settle the pose first, then stop recomputing it; the plate turning still carries it along.
       if (frozen) model.traverse(part => { part.matrixAutoUpdate = true; });
       if (frozen) model.updateMatrixWorld(true);
       model.traverse(part => { part.matrixAutoUpdate = !frozen; });
     }
-    function drivePiece(item, play, dt, now) {
+    function drivePiece(item, play, now) {
       const piece = item.piece;
       if (!piece) return;
       const model = piece.holder.children[0];
@@ -471,6 +470,87 @@
       return best;
     }
 
+    function viewingPlan(id, terrain) {
+      const item = items.find(entry => entry.work.id === id);
+      if (!item) return null;
+      const art = new T.Box3().setFromObject(item.group);
+      const label = opts.labels?.find(node => node.name === 'work-label-' + id);
+      label?.updateWorldMatrix(true, false);
+      const text = label ? new T.Box3().setFromObject(label) : new T.Box3();
+      const proxy = item.mesh.getWorldPosition(new T.Vector3());
+      if (item.work.kind === 'piece') {
+        const diameter = item.work.piece.size * Math.sqrt(3);
+        art.setFromCenterAndSize(proxy, new T.Vector3().setScalar(diameter));
+      } else if (art.isEmpty()) {
+        proxy.y += 4;
+        art.setFromCenterAndSize(proxy, new T.Vector3(5, 8, 5));
+      }
+      // Read the tower's entrance and label together at a useful scale.
+      if (item.work.kind === 'model') art.max.y = Math.min(art.max.y, art.min.y + 9);
+      const focus = art.clone().union(text).getCenter(new T.Vector3());
+      const corners = [];
+      const sightTargets = [];
+      for (const box of [art, text]) {
+        if (box.isEmpty()) continue;
+        for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) {
+          for (const z of [box.min.z, box.max.z]) corners.push(new T.Vector3(x, y, z).sub(focus));
+        }
+        const center = box.getCenter(new T.Vector3());
+        sightTargets.push(center);
+        if (box === text) {
+          sightTargets.push(new T.Vector3(box.min.x, box.min.y + .12, center.z),
+            new T.Vector3(box.max.x, box.min.y + .12, center.z));
+        }
+      }
+
+      const vertical = Math.tan(opts.camera.fov * Math.PI / 360);
+      const horizontal = vertical * opts.camera.aspect;
+      const slope = new T.Vector3();
+      const tower = root.STUDIO_CLING?.flightBounds;
+      let best = null;
+      for (const yaw of [.13, .38, -.18, .71, -.52, 1.1, -.94, Math.PI]) {
+        const forward = new T.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+        const right = new T.Vector3(forward.z, 0, -forward.x);
+        let landing = null;
+        for (const distance of [4.2, 6.5, 9, 12, 16, 20, 24, 29, 34]) {
+          for (const side of [0, -2.5, 2.5, -5, 5]) {
+            const x = focus.x + forward.x * distance + right.x * side;
+            const z = focus.z + forward.z * distance + right.z * side;
+            if (tower && x >= tower.min.x && x <= tower.max.x && z >= tower.min.z && z <= tower.max.z) continue;
+            const y = terrain.sample(x, z, slope);
+            if (!Number.isFinite(y) || slope.y < .72 || terrain.waterAt(x, z, y)) continue;
+            const score = Math.abs(distance - 5.5) + Math.abs(side) * .45 + (1 - slope.y) * 6;
+            if (!landing || score < landing.score) landing = {x, z, score};
+          }
+        }
+        if (!landing) continue;
+        for (const pitch of [.07, .20, .36, .54]) {
+          const eyeDirection = forward.clone().multiplyScalar(Math.cos(pitch));
+          eyeDirection.y = Math.sin(pitch);
+          const up = eyeDirection.clone().cross(right);
+          let distance = 3;
+          for (const corner of corners) {
+            const extent = Math.max(Math.abs(corner.dot(right)) / (horizontal * .90),
+              Math.abs(corner.dot(up)) / (vertical * .83));
+            distance = Math.max(distance, extent + corner.dot(eyeDirection) + .25);
+          }
+          const eye = focus.clone().addScaledVector(eyeDirection, distance);
+          if (eye.y < terrain.sample(eye.x, eye.z) + .45) continue;
+          let blocked = 0;
+          for (const point of sightTargets) for (let i = 1; i < 10; i++) {
+            const t = i / 10;
+            const x = T.MathUtils.lerp(eye.x, point.x, t);
+            const y = T.MathUtils.lerp(eye.y, point.y, t);
+            const z = T.MathUtils.lerp(eye.z, point.z, t);
+            if (terrain.sample(x, z) > y - .14) blocked++;
+          }
+          const score = blocked * 20 + distance * .14 + landing.score * .19 + Math.abs(yaw - .13) * 2 + pitch * 3;
+          if (!best || score < best.score) best = {x: landing.x, z: landing.z, eye, focus, yaw, score};
+        }
+      }
+      return best;
+    }
+
     // Meshes that stand for the shader variants plates switch between, so the
     // page can compile them up front together with the rest of the scene.
     function warmGroup() {
@@ -489,6 +569,7 @@
 
     return {
       cache,
+      viewingPlan,
       pause() {
         for (const state of players.values()) { state.video.pause(); state.wanted = false; }
         for (const item of items) item.live?.instance?.pause();
@@ -520,7 +601,8 @@
         pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
         pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
         raycaster.setFromCamera(pointer, opts.camera);
-        const hits = raycaster.intersectObjects([...items.map(item => item.group), ...(opts.labels || [])], true);
+        const groups = items.filter(item => item.work.kind !== 'piece' || item.mesh.visible).map(item => item.group);
+        const hits = raycaster.intersectObjects([...groups, ...(opts.labels || [])], true);
         engaged = null;
         if (hits.length) {
           let obj = hits[0].object;
@@ -534,18 +616,19 @@
         }
         if (!engaged) return null;
         return {
+          id: engaged.work.id,
           x: engaged.work.x,
           z: engaged.work.z,
           lookX: engaged.group.position.x,
           lookZ: engaged.group.position.z,
-          link: hits[0]?.object === engaged.mesh ? engaged.work.link : null
+          link: hits[0].object === engaged.mesh || hits[0].object.userData.opensWorkLink ? engaged.work.link : null
         };
       },
       arm() {
         started = true;
         loads.arm();
       },
-      update(now, dt, location, velocity, camera, hidden) {
+      update(now, dt, location, velocity, camera, hidden, viewedId) {
         if (hidden) {
           for (const state of players.values()) { state.video.pause(); state.wanted = false; }
           for (const item of items) item.live?.instance?.pause();
@@ -563,13 +646,18 @@
           if (item.plate && item.pixels >= 8) {
             item.mesh.updateWorldMatrix(true, false);
             inView = frustum.intersectsObject(item.mesh);
+          } else if (item.work.kind === 'piece' && item.pixels >= 8) {
+            item.mesh.getWorldPosition(pieceBounds.center);
+            pieceBounds.radius = item.work.piece.size * Math.sqrt(3) / 2 + 0.1;
+            inView = frustum.intersectsSphere(pieceBounds);
           }
           if (inView) item.lastVisible = now;
           item.visible = inView || now - item.lastVisible < 350;
         }
         if (engaged && engaged.dist > RELEASE) engaged = null;
-        const focus = engaged || nearestItem();
-        const sharp = !!(focus && (focus === engaged || focus.pixels >= SHARP_PIXELS || focus.dist < PREPARE));
+        const viewed = viewedId ? items.find(item => item.work.id === viewedId) : null;
+        const focus = viewed || engaged || nearestItem();
+        const sharp = !!(focus && (focus === viewed || focus === engaged || focus.pixels >= SHARP_PIXELS || focus.dist < PREPARE));
 
         for (const state of players.values()) {
           if (!state.item.visible && now - state.item.lastVisible > 15000) closePlayer(state);
@@ -579,6 +667,7 @@
         if (clipDue) lastClipDraw = now;
         for (const item of items) {
           const playing = item.visible;
+          if (item.piece) drivePiece(item, playing, now);
           if (!item.plate) {
             if (playing && item.work.kind === 'solid') item.mesh.rotation.y += dt * 0.7;
             continue;
@@ -595,10 +684,9 @@
           const liveReady = liveWanted && item.live?.instance?.ready && !item.live.instance.failed;
           if (item.work.media?.video) {
             const existing = players.get(item.work.id);
-            const high = item.dist < (existing?.high ? PLAY + 4 : PLAY);
+            const high = item === viewed || item.dist < (existing?.high ? PLAY + 4 : PLAY);
             drivePlayer(item, playing && !liveReady, high);
           }
-          if (item.work.piece) drivePiece(item, playing, dt, now);
           if (playing && clipDue && item.work.kind === 'clip') {
             const asset = cache.get(item.work.id + ':' + item.tier);
             if (asset && asset.canvas) {

@@ -17,17 +17,17 @@
   const MEDIA = {
     // 조한진 〈RhythmicVisual v12-lite〉(12번, 북쪽 끝): 일곱 개의 12/3 리듬 커브. 영상이 아니라 작품 코드(웹 HTML 버전)가 판 위에서 실시간으로 그려집니다.
     //   live   : 가까이 가면 불러오는 실시간 모듈 (js/previews/ 기준). 작가 원본은 assets/조한진/rhythm_visualiser_lite/.
-    //   poster : 멀리서 보이는 정지 화면 (원본을 그대로 실행해 찍은 한 장면, 투명 배경).
+    //   poster : 멀리서 보이는 정지 화면 (원본을 그대로 실행해 찍은 한 장면, 투명 배경, 800×800).
+    //   판은 징의 큰 원이 잘리지 않게 원 전체가 들어가는 정사각형입니다 (rhythm-live.js RING_MARGIN). width 6.22 = 예전 4.2 × 800/540, 커브 크기는 그대로.
     //   hear   : 소리(징)가 들리기 시작하는 거리 / 가장 크게 들리는 거리. 사이트 소리 버튼이 꺼져 있으면 무음.
     //   작가 요청으로 유리판 없이 투명 배경 그대로 둡니다. 클릭하면 작가의 웹 버전이 새 창으로 열립니다.
-    12: {poster: 'work-01-rhythm.png', live: 'rhythm-live.js', width: 4.2, hear: [14, 5],
+    12: {poster: 'work-12-rhythm.png', live: 'rhythm-live.js', width: 6.22, aspect: 1, hear: [14, 5], flipX: true,
       link: 'https://rhythm-visualiser-lite.vercel.app'},
-    // 박주찬 〈풀어 읽기 Unravel〉: 대표 이미지 판 + 판 왼쪽에 떠서 구르는 3×3 글자 큐브 (작가가 만든 glb, 10초 반복). 오른쪽은 번호 라벨 자리.
-    //   piece : 판 옆에 세우는 3D 작품. size 는 큐브 한 변 길이, at 은 판 중심 기준 [오른쪽, 높이, 앞] 위치.
-    //   큐브는 멀리서는 암호문 자세로 멈춰 있고, 가까이 가면(영상이 재생되는 거리) 구르며 평문으로 풀립니다.
+    // 박주찬 〈풀어 읽기 Unravel〉: 떠서 구르는 3×3 글자 큐브 (작가가 만든 glb, 10초 반복).
+    //   piece : size 는 모델의 최대 변 길이, at 은 전시 기준점 기준 [오른쪽, 높이, 앞] 위치.
     //   참고 이미지·작품 정보 원본은 assets/박주찬/.
-    4: {poster: 'work-04-unravel.png', width: 3.6,
-      piece: {model: 'work-04-unravel.glb', size: 1.7, at: [-3.2, 1.9, 0.5]}},
+    4: {link: 'https://chance-chanss.github.io/pureo-ilgi/',
+      piece: {model: 'work-04-unravel.glb', size: 1.7 * Math.cbrt(12), at: [-3.8, 2.35, 0.5]}},
     // 박동원 〈소리 매듭〉(10번, 북쪽 왼편): 새 20초 영상과 같은 영상에서 뽑은 포스터.
     // 960×540 재생본은 원본 소리를 사용합니다. 제출 원본은 assets/박동원/에 있습니다.
     10: {poster: 'work-10-soundknot.jpg', video: 'work-10-soundknot.mp4', aspect: 16 / 9, width: 5.2},
@@ -55,14 +55,15 @@
       ]},
     // 김은진 〈물방울: The Captured Moment〉: 남쪽 호수 한가운데, 물 위에 떠 있는 판.
     3: {poster: 'work-03-droplet.jpg', video: 'work-03-droplet.mp4', width: 3.6},
-    // 손예서 〈Coffee Trace〉 no.11 · no.18 · no.20: 투명 배경 세 점을 한 영상으로 묶은 삼면화.
+    // 손예서 〈커피의 흔적〉 no.11 · no.18 · no.20: 투명 배경 세 점을 한 영상으로 묶은 삼면화.
     // 원본은 assets/손예서/ 의 1x1 영상 3개. 고치면 360px씩 x=0·396·792 에 나란히 붙여
     // work-05-coffee-trace.webm (1152x360, VP9 알파)으로 다시 만듭니다. 디코더는 1개만 씁니다.
-    // 카드가 투명이라 지형 위에서 글자가 묻히지 않게, 카드 모양 그대로 반투명 유리판(glass)을 뒤에 깝니다.
+    // 카드의 기존 모양과 간격에 맞춰 흰색 배경을 깝니다.
     // cards: 이미지 기준 [왼, 위, 오른, 아래] 비율(0~1), radius: 모서리 반경(월드 단위).
     5: {poster: 'work-05-coffee-trace.png', video: 'work-05-coffee-trace.webm', aspect: 3.2, width: 10.4, foot: 0.9, videoFlipX: false,
+      link: 'https://sue5259.github.io/coffee/participate/',
       overlay: {image: '손예서_메인이미지.svg', scale: 1.9, lift: 2.0, opacity: 0.98, square: true},
-      glass: {cards: [[0.0093, 0.0297, 0.3027, 0.9688], [0.3530, 0.0297, 0.6465, 0.9688], [0.6968, 0.0297, 0.9902, 0.9688]], radius: 0.11}},
+      whiteCards: {cards: [[0.0093, 0.0297, 0.3027, 0.9688], [0.3530, 0.0297, 0.6465, 0.9688], [0.6968, 0.0297, 0.9902, 0.9688]], radius: 0.11}},
     // 이시은 〈Paint by Numbers〉: 가까이서 네모로직의 작은 숫자까지 보이도록 원본 폭을 사용합니다.
     6: {poster: '이시은/이시은 프리뷰.png', aspect: 1600 / 1300, posterWidth: 1600,
       link: 'https://www.instagram.com/leeesieun/'},
@@ -93,7 +94,7 @@
       poster: url(entry.poster),
       video: Array.isArray(entry.video) ? entry.video.map(url).filter(Boolean) : url(entry.video)
     } : null;
-    const kind = sculpture ? 'model' : media ? 'media' : KINDS[(mount.id - 1) % KINDS.length];
+    const kind = sculpture ? 'model' : media ? 'media' : entry?.piece ? 'piece' : KINDS[(mount.id - 1) % KINDS.length];
     const plate = kind === 'image' || kind === 'clip';
     return {
       id: mount.id,
@@ -102,7 +103,8 @@
       aspect: entry?.aspect || null,
       width: entry?.width || null,
       foot: entry?.foot ?? null,
-      glass: entry?.glass || null,
+      whiteCards: entry?.whiteCards || null,
+      flipX: !!entry?.flipX,
       videoFlipX: !!entry?.videoFlipX,
       live: entry?.live || null,
       hear: entry?.hear || null,

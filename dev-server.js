@@ -20,6 +20,7 @@ const types = {
   '.glb': 'model/gltf-binary',
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
+  '.ttf': 'font/ttf',
   '.woff2': 'font/woff2'
 };
 
@@ -64,5 +65,5 @@ const server = http.createServer((req, res) => {
 server.listen(port, '127.0.0.1', () => {
   const url = `http://127.0.0.1:${port}/`;
   console.log(url);
-  openBrowser(url);
+  if (process.env.NO_OPEN !== '1') openBrowser(url);
 });

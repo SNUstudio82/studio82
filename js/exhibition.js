@@ -17,8 +17,8 @@
   const AREA_SCALE = 1.3;
   const LAND = 0.46 * Math.sqrt(AREA_SCALE);
   const LAKE_DEPTH_SCALE = 1.5;
-  // [local x, local z, work number]. The visitor is the 8.
-  const SITES = [[0,-124,1],[-58,-96,2],[0,-58,3],[58,-96,4],[-40,-14,5],[40,-14,6],[0,57,7],[66,52,9],[-48,108,10],[48,108,11],[0,132,12]];
+  // Eleven works, numbered 1–12 with 8 reserved for the visitor.
+  const SITES = [[0,-124],[-58,-96],[0,-58],[58,-96],[-40,-14],[40,-14],[0,57],[-66,52],[66,52],[-65,81],[61,91],[-8,128]];
 
   function smooth(e0, e1, x) {
     const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
@@ -61,7 +61,7 @@
       const b = Math.sqrt(Math.max(0, 84 * 84 - (z - 57) ** 2));
       const width = Math.max(0.08, Math.max(a, b) + Math.max(10 - Math.abs(a - b), 0) ** 2 / 40);
       const wobble = width / 85;
-      return [-width + wobble * (1.3 * Math.sin(z * 0.092) + 0.85 * Math.cos(z * 0.19)), width + wobble * (1.7 * Math.sin(z * 0.085 - 0.8) + 0.55 * Math.sin(z * 0.29))];
+      return [-width + wobble * (2.8 * Math.sin(z * 0.065) + 1.1 * Math.cos(z * 0.16)), width + wobble * (3.2 * Math.sin(z * 0.062 - 0.8) + 1.0 * Math.sin(z * 0.18))];
     }
     function shoreRadius(lake, angle) { return lake.r * (1 + 0.018 * Math.sin(3 * angle + 0.5) + 0.014 * Math.cos(5 * angle - 0.3)); }
     function shoreHeight(x, z, bounds, north) {
@@ -70,39 +70,36 @@
       const margin = Math.min(x - bounds[0], bounds[1] - x, z - zMin, zMax - z);
       const folds = Math.sin(x * 0.077 + 1.12 * Math.cos(z * 0.051)) + Math.sin(z * 0.113 + x * 0.046) * 0.65;
       const grains = 0.17 * Math.cos(x * 0.91 + z * 0.44) * Math.sin(z * 0.95) + 0.34 * Math.sin(z * 0.37 + x * 0.28) * Math.cos(x * 0.42);
-      const hillside = 3.4 + 2.9 * folds + grains + (5.5 + 2 * Math.sin(z * 0.24)) * Math.exp(-(Math.max(0, margin - 1) ** 2) / 130);
+      const hillside = 3.4 + 2.9 * folds + grains + (2.4 + 1.1 * Math.sin(z * 0.09)) * Math.exp(-((margin - 15) ** 2) / 280);
       const t = T.MathUtils.smoothstep(shore, 0, north ? 34 : 22);
       const raw = shore < 0 ? -1 + Math.max(north ? -9.2 : -3.7, shore * (north ? 0.2 : 0.29)) : mix(-1 + shore * (north ? 0.09 : 0.16), hillside, t);
       return -1 + (raw + 1) * 0.58;
     }
     // The two lake profiles used to switch on one row at z = 0, leaving a cliff
     // across the waist. A shallow shelf there keeps the granite on its flat grain.
-    const shelfSpan = 14;
-    const shelfNorth = edges(shelfSpan), shelfSouth = edges(-shelfSpan);
     function landform(x, z, bounds) {
       const natural = shoreHeight(x, z, bounds, z >= 0);
-      const absX = Math.abs(x), absZ = Math.abs(z);
-      if (absZ >= shelfSpan || absX >= 48) return natural;
-      const yN = shoreHeight(x, shelfSpan, shelfNorth, true);
-      const yS = shoreHeight(x, -shelfSpan, shelfSouth, false);
-      const u = T.MathUtils.smoothstep(z, -shelfSpan, shelfSpan);
+      const span = 14;
+      const yN = shoreHeight(x, span, edges(span), true);
+      const yS = shoreHeight(x, -span, edges(-span), false);
+      const u = T.MathUtils.smoothstep(z, -span, span);
       const shelf = mix(yS, yN, u);
-      const reach = 1 - T.MathUtils.smoothstep(absX, 28, 48);
-      const mid = 1 - T.MathUtils.smoothstep(absZ, shelfSpan - 6, shelfSpan);
+      const reach = 1 - T.MathUtils.smoothstep(Math.abs(x), 28, 48);
+      const mid = 1 - T.MathUtils.smoothstep(Math.abs(z), span - 6, span);
       return mix(natural, shelf, reach * mid);
     }
-    const pads = SITES.filter(([, , id]) => id !== 7).map(([sx, sz, id]) => ({
-      sx, sz, y: landform(sx, sz, edges(sz)), core: id === 11 ? 42 : 11, reach: id === 11 ? 64 : 24
-    }));
+    const pads = SITES.map(([sx, sz]) => ({sx, sz, y: landform(sx, sz, edges(sz))}));
+    const padCore = 11, padReach = 24;
     function settle(x, z, y) {
       let best = 0, target = y;
-      for (const {sx, sz, core, reach, y: padY} of pads) {
-        const dx = x - sx, dz = z - sz;
-        if (Math.abs(dx) >= reach || Math.abs(dz) >= reach) continue;
-        const d = Math.hypot(dx, dz);
+      for (let i = 0; i < pads.length; i++) {
+        const core = i === 10 ? 42 : padCore;
+        const reach = i === 10 ? 64 : padReach;
+        if (i === 6) continue;
+        const d = Math.hypot(x - pads[i].sx, z - pads[i].sz);
         if (d >= reach) continue;
         const w = d <= core ? 1 : 1 - smooth(core, reach, d);
-        if (w > best) { best = w; target = padY; }
+        if (w > best) { best = w; target = pads[i].y; }
       }
       return best ? mix(y, target, best * 0.84) : y;
     }
@@ -113,7 +110,11 @@
       bounds.push(e);
       for (let col = 0; col <= cols; col++) {
         const x = mix(e[0], e[1], col / cols), i = row * stride + col;
-        const settled = settle(x, z, landform(x, z, e));
+        const margin=Math.min(x-e[0],e[1]-x,z-zMin,zMax-z);
+        const coastWidth=19+5*Math.sin(z*.057+x*.023);
+        const shoulder=Math.max(0,1-margin/coastWidth);
+        // Broad, uneven shoulders descend before the edge; no uniform raised wall.
+        const settled = settle(x, z, landform(x, z, e))-(3.6+1.1*Math.sin(z*.073-x*.041))*shoulder*shoulder;
         // Keep the shoreline and dry ground; deepen the final bed below the surface.
         heights[i] = settled < waterLevel ? waterLevel + (settled - waterLevel) * LAKE_DEPTH_SCALE : settled;
         verts.push(x * LAND, heights[i], z * LAND);
@@ -187,13 +188,14 @@
       rimArc[j] = rimArc[j - 1] + Math.hypot((b[0] - a[0]) * LAND, (b[1] - a[1]) * LAND);
     }
     const cv = [], ci = [], cc = [], cu = [];
-    const tiers = [0, 2.5, 9, 21, 39, 66, 93];
-    const shades = ['#9b9a93', '#898d88', '#7d807d', '#68746e', '#66716e', '#83938c', '#9daca7'];
+    const tiers = [0, 1.2, 3.4, 7.5, 15, 28, 48, 70, 93];
+    const shades = ['#a5a59f','#a0a29c','#979c97','#898f89','#7d8781','#6f7d76','#72817b','#889a92','#9daca7'];
     for (let k = 0; k < tiers.length; k++) {
       for (let j = 0; j < rim.length; j++) {
         const [x, z, y] = rim[j], a = Math.atan2(z / 137, x / 84), depth = tiers[k];
         const flute = Math.sin(a * 43 + 1.8 * Math.sin(a * 17)) + 0.52 * Math.sin(91 * a + 0.8 * k);
-        const pinch = k === 0 ? 1 : 1 - 0.0021 * depth + 0.034 * flute * (1 - Math.exp(-k));
+        const shoulder = .024*Math.sin(Math.min(1,depth/13)*Math.PI);
+        const pinch = k === 0 ? 1 : 1 + shoulder - 0.0021 * depth + 0.018 * flute * (1 - Math.exp(-depth/12));
         const drop = depth * (1 + 0.085 * Math.sin(a * 19) + 0.045 * flute);
         cv.push(x * pinch * LAND, y - drop, z * pinch * LAND);
         cu.push(rimArc[j] * 1.05, drop * 1.05);
@@ -226,8 +228,8 @@
     const northCentre = new T.Vector2(EIGHT.x, EIGHT.z + lakes[1].z * LAND);
     const northRadius = {value: lakes[1].r * LAND};
     const waterMat = new T.MeshStandardMaterial({
-      color: 0xd7e6ec, roughness: 0.08, metalness: 0.02, envMapIntensity: 0.85,
-      transparent: true, opacity: 0.34, depthWrite: false, side: T.DoubleSide,
+      color: 0xa8cde5, roughness: 0.08, metalness: 0.02, envMapIntensity: 0.85,
+      transparent: true, opacity: 0.38, depthWrite: false, side: T.DoubleSide,
       forceSinglePass: true
     });
     waterMat.onBeforeCompile = shader => {
@@ -248,7 +250,7 @@
         float swell=sin(p.y*1.65+p.x*.68-.6*tLake+.28*sin(p.x*1.5));
         float light=smoothstep(.68,.99,ripple*.65+swell*.35)*(1.-smoothstep(.2,1.7,fwidth(p.y)*4.5));
         diffuseColor.rgb=mix(diffuseColor.rgb, vec3(.93,.97,.99), light*.7);
-        diffuseColor.a=0.22+light*.2;
+        diffuseColor.a=0.29+light*.18;
         diffuseColor.rgb=mix(diffuseColor.rgb, vec3(.72,.88,.95), uUnder*.55);
         diffuseColor.a=mix(diffuseColor.a, .48, uUnder*.7);
         float lakeMask=1.-smoothstep(uLakeR*.94, uLakeR*1.06, length(waterXZ-uLake));
@@ -336,12 +338,12 @@
       if (Math.hypot(lx, lz - lake.z) < 4) return Math.max(y, waterLevel);
       return y;
     }
-    const mounts = SITES.map(([lx, lz, id]) => {
+    const mounts = SITES.map(([lx, lz], index) => {
       const x = EIGHT.x + lx * LAND, z = EIGHT.z + lz * LAND;
-      return {id, x, z, y: stood(lx, lz), yaw: 0};
-    });
+      return {id: index + 1, x, z, y: stood(lx, lz), yaw: 0};
+    }).filter(mount => mount.id !== 8);
     EIGHT.mounts = mounts;
-    const southLake = mounts.find(mount => mount.id === 3), northLake = mounts.find(mount => mount.id === 7);
+    const southLake = mounts[2], northLake = mounts[6];
     const spawn = {x: (southLake.x + northLake.x) / 2, z: (southLake.z + northLake.z) / 2};
 
     const group = new T.Group();
@@ -371,83 +373,103 @@
     });
     // Fixed, two-sided text planes, like the floating passage in the reference.
     // Glyphs write depth; transparent pixels do not cover nearer artwork.
-    const labels = [];
-    // Layout samples. Replace individual entries in workCopy when artist texts arrive.
-    const sampleCopy = {
-      bio: '일상의 사물과 풍경에 남은 작은 흔적을 관찰합니다. 이미지와 움직임, 소리를 엮어 익숙한 감각을 낯설게 바라보는 작업을 합니다.',
-      description: '〈잔물결의 기록〉은 지나간 시간이 사물의 표면에 어떻게 남아 있는지 살펴보는 작업이다. 물 위에 떠 있는 이미지들은 작가가 매일 같은 길을 걸으며 수집한 장면에서 출발한다. 비에 젖은 보도블록, 창문에 겹쳐진 나뭇가지, 누군가 놓고 간 컵처럼 쉽게 지나칠 수 있는 풍경을 천천히 바라보고, 그 안의 선과 색을 분리해 새로운 움직임으로 연결했다. 관람자가 가까이 다가가면 멈춰 있던 장면에 작은 변화가 생긴다. 이미지는 흐려지거나 서로 포개지고, 짧은 소리는 물결처럼 번졌다가 사라진다. 같은 위치로 돌아와도 이전과 똑같은 장면을 만날 수는 없다. 이 작업에서 물은 이미지를 담는 배경이자 기억이 변하는 속도를 보여주는 표면이다. 관람자는 정해진 순서 없이 공간을 걸으며 자신이 머문 시간만큼 서로 다른 풍경을 만나게 된다. 잠시 멈춰 서거나 방향을 바꾸는 사소한 선택도 작품의 일부가 된다. 그렇게 모인 움직임은 기록으로 고정되지 않은 채, 다음 관람자가 들어올 때까지 조용히 이어진다.'
-    };
-    // Example: 4: {bio: '작가 소개', description: '작품 설명'} (80 / 500 characters including spaces).
-    const workCopy = {
-      // 박주찬 〈풀어 읽기 Unravel〉 — assets/박주찬/작품정보.txt
-      4: {
-        bio: '한글의 짜임을 규칙과 코드로 다시 짜며, 글자가 읽히는 조건을 실험하는 디자이너입니다.',
-        description: '「풀어 읽기 Unravel」은 한글 낱말을 3×3 큐브의 여섯 면에 새긴 뒤, 큐브를 돌려 암호화하고 다시 읽어 내는 해독 놀이입니다. 관람자가 글자 수를 골라 낱말을 뽑으면 글자는 가려지고, 숨겨진 열쇠만큼 줄이 돌아가 암호문이 됩니다. 암호화가 시작되면 큐브는 상하좌우로 끊임없이 구르며 섞이지만, 조각은 하나도 사라지지 않고 자리와 방향만 바뀝니다. 관람자는 흩어진 획을 보고 원래 글자를 짐작해 적고, 틀리면 자리마다 초성 · 중성 · 종성 중 무엇이 맞았는지 알려 줍니다. 맞히면 열쇠를 거꾸로 돌려 평문이 돌아옵니다. 네모 틀은 그대로 두고 틀 안의 질서만 다시 짜는 회전은 읽기를 지우지 않고 잠시 접어 둡니다. 글자가 어디까지 흐트러져도 읽히는지, 우리는 무엇을 보고 글자를 알아보는지를 묻는 작업입니다.'
-      },
-      5: {
-        bio: '일상에 작은 즐거움을 주는 커피의 다양한 맛과 경험을 작품으로 표현하고, 그 매력을 더 많은 사람들과 함께 나누고자 한다.',
-        description: '〈커피의 흔적〉은 무심코 지나치기 쉬운 한 잔의 경험을 시각적 흔적으로 남기는 작품이다. 커피는 겉으로 비슷한 갈색을 띠지만, 한 잔마다 서로 다른 맛과 경험을 담고 있다. 커피를 둘러싼 공간, 맛, 온도, 바디감 등의 경험은 색과 번짐, 크기가 각기 다른 커피링으로 표현된다. 이 작품을 통해 참여자들이 주변의 분위기와 커피의 다채로운 맛에 집중하고, 한 잔을 바라보는 시각과 경험이 더욱 풍부해지기를 바란다.'
-      },
-      // 이시은 〈Paint by Numbers〉 — assets/이시은/이시은_작업관련 내용.docx
-      6: {
-        bio: '이시은은 충분히 발달한 기술이 마법처럼 보이는 순간, 그 이면에서 흐려지는 인간의 위치에 주목한다.',
-        description: '〈Paint by Numbers〉는 길찾기 앱의 경로 안내 데이터를 네모로직 형식으로 시각화한 작업이다. 목적지는 사용자가 입력하지만 경로는 시스템이 계산하고, 사람은 그 안내에 따라 움직인다. 작업은 이 관계를 숫자가 그림을 결정하는 네모로직의 구조로 옮긴다. 안내 문장은 거리에 따라 칸으로 변환되며, 각 칸의 모양은 마지막 명령 이후 경과한 시간으로 정해진다. 칸은 순서대로 놓이는데, 명령 직후의 칸은 바로 옆에, 경과 시간이 긴 칸은 더 멀리 놓인다. 그 결과 안내가 잦은 구간은 밀집되고, 안내가 없는 구간은 흩어진다. 배치는 경로 데이터에 의해 결정되므로, 같은 경로는 항상 같은 이미지를 만든다.'
-      },
-      // 박동원 〈소리 매듭〉 — assets/박동원/작품정보.txt
-      10: {
-        bio: '이것저것 찔러보는 것을 좋아하는 미디어작가. 음악 교육은 받아본 적 없지만 특이한 음을 만드는 데 관심을 갖고 있다.',
-        description: '신디사이저는 사용자가 원하는 소리를 만드는 전자 음악도구이다. 조작은 대부분 화면이나 기계 위의 숫자와 눈금을 조절하는 방식으로 이루어지는데, 이러한 구조는 전문가에게는 정밀한 통제 수단이 되지만, 비전문가에게는 사운드 제작의 장벽으로 작용한다. 비전문가는 ‘따뜻한 소리’, ‘거친 소리’처럼 사운드를 감각의 말로 떠올리지만, 숫자와 눈금 중심의 인터페이스는 그 감각을 표현하기 위해 어느 파라미터를 움직여야 하는지 직관적으로 보여주지 않는다. 따라서, 누구나가 직관적으로 소리를 이해하고 조작할 수 있도록 재생되는 소리의 성질과 재질과 굵기, 투명도를 지닌 비주얼라이저를 제안하고자 한다.'
-      }
-    };
-    // 작가 이름과 작품명: 라벨 가운데 열(작가 소개) 맨 위에 굵게 표시합니다.
-    // 정보를 받지 못한 번호는 비워 두면 이름 없이 소개만 나옵니다.
-    const workCredit = {
-      2: {artist: '권지영', title: '그날의 일몰'},
-      3: {artist: '김은진', title: '물방울: The Captured Moment'},
-      4: {artist: '박주찬', title: '풀어 읽기 (Unravel)'},
-      5: {artist: '손예서', title: '커피의 흔적'},
-      6: {artist: '이시은', title: 'Paint by Numbers'},
-      10: {artist: '박동원', title: '소리 매듭'},
-      12: {artist: '조한진', title: 'RhythmicVisual v12-lite'}
-    };
-    // Mirrors js/previews/stage.js: where each work's plate (and anything beside it) ends on the right,
-    // relative to its site, in world units.
-    const LABEL_GAP = 0.6;
-    function artworkRight(id, afloat) {
-      const entry = root.StudioPreview?.MEDIA?.[id];
-      const media = !!(entry && (entry.poster || entry.video));
-      const centre = afloat ? 0 : -1.55;
-      const piece = entry?.piece;
-      const pieceRight = piece ? centre + (piece.at?.[0] ?? 3) + (piece.size || 1.5) / 2 : -Infinity;
-      // Allow room for the corners of a freestanding cube as it turns.
-      if (piece && !media) return centre + (piece.at?.[0] ?? 3) + (piece.size || 1.5) * Math.sqrt(3) / 2;
-      if (!media && (id - 1) % 3 === 2) return centre + 0.31;
-      const width = entry?.width || 5.68;
-      const height = width / (entry?.aspect || 1.42 / 1.02);
-      let right = centre + width / 2;
-      if (entry?.overlay) {
-        const base = entry.overlay.square === false ? width : Math.min(width, height);
-        right = Math.max(right, centre + base * (entry.overlay.scale ?? 1) / 2);
-      }
-      return Math.max(right, pieceRight);
+    const labels = [], artistMarks=[];
+    const readingEye = new T.Vector3();
+    const bodySize=28, pixelsPerUnit=240, linkSize=bodySize/pixelsPerUnit;
+    const labelReader=root.StudioLabelReader(T,renderer.domElement,pixelsPerUnit);
+    // Two solid capsule-shaped links, interlocked in different planes.
+    const capsule=new T.Path();capsule.moveTo(.18,-.19);capsule.lineTo(.18,.19);
+    capsule.absarc(0,.19,.18,0,Math.PI,false);capsule.lineTo(-.18,-.19);
+    capsule.absarc(0,-.19,.18,Math.PI,Math.PI*2,false);
+    const ringCurve=new T.CatmullRomCurve3(capsule.getSpacedPoints(64).slice(0,-1).map(p=>new T.Vector3(p.x,p.y,0)),true);
+    const linkShape=new T.TubeGeometry(ringCurve,64,.066,10,true);
+    const linkMaterial=new T.MeshStandardMaterial({color:0x181818,roughness:.32,metalness:.35,fog:false});
+    const chain=new T.Group();
+    for(const sign of [-1,1]){
+      const ring=new T.Mesh(linkShape,linkMaterial);ring.position.y=sign*.24;ring.rotation.y=sign*Math.PI/3;chain.add(ring);
     }
+    chain.rotation.z=-Math.PI/4;chain.updateMatrixWorld(true);
+    const chainExtent=new T.Box3().setFromObject(chain).getSize(new T.Vector3());
+    chain.scale.setScalar(linkSize/Math.max(chainExtent.x,chainExtent.y));
+
+    // Independent reading positions: upright panels on the inner paths, not at the artwork's outer edge.
+    const readingSites={
+      1:[-26,-109,.35],2:[-48,-85,1.05],3:[19,-97,2.85],4:[47,-83,-1.1],
+      5:[-30,-10,1.55],6:[30,-7,-1.55],7:[3,8,Math.PI],9:[60,37,-1.3],
+      10:[-55,80,1.8],11:[24,121,Math.PI/2],12:[-21,117,-.25]
+    };
+    function readingPlacement(id,width,height){
+      const [sx,sz,angle]=readingSites[id];
+      const original={x:sx*LAND,z:sz*LAND};
+      const distance=Math.max(3,width/(2*Math.tan(Math.PI/8)*1.5),height/(2*Math.tan(Math.PI/8)))*1.28;
+      const tower={x:SITES[10][0]*LAND-3.6,z:SITES[10][1]*LAND-2.2};
+      const mob={x:SITES[0][0]*LAND,z:SITES[0][1]*LAND};
+      const work=root.StudioPreview.describe(mounts.find(m=>m.id===id));
+      const [wx,wz]=SITES[id-1];
+      const obstacles=[];
+      if(id===11)obstacles.push({...tower,hx:10,hz:10});
+      else if(![1,3,7].includes(id)){
+        const art={x:wx*LAND-1.55,z:wz*LAND+.15,hx:(work.width||5.68)/2,hz:work.spatial ? work.spatial.depth/2 : .2};
+        if(work.kind!=='piece')obstacles.push(art);
+        if(work.piece){
+          const radius=work.piece.size*Math.sqrt(3)/2;
+          obstacles.push({x:art.x+work.piece.at[0],z:art.z+work.piece.at[2],hx:radius,hz:radius});
+        }
+      }
+      function clear(px,pz,margin=4){
+        if(!contains(EIGHT.x+px,EIGHT.z+pz))return false;
+        if(surfaceLocal(px/LAND,pz/LAND)<=waterLevel+.2)return false;
+        if(Math.abs(px-tower.x)<10+margin&&Math.abs(pz-tower.z)<10+margin)return false;
+        if(Math.abs(px-mob.x)<9+margin&&Math.abs(pz-mob.z)<5+margin)return false;
+        const e=edges(pz/LAND);return Math.min(px-e[0]*LAND,e[1]*LAND-px,pz-zMin*LAND,zMax*LAND-pz)>margin;
+      }
+      let best=null,bestCost=Infinity;
+      function consider(cx,cz,yaw){
+        const nx=Math.sin(yaw),nz=Math.cos(yaw),tx=nz,tz=-nx;
+        // Opaque artwork should not form a dark patch directly behind the writing.
+        for(const obstacle of obstacles){
+          const ox=obstacle.x-cx,oz=obstacle.z-cz;
+          const depth=distance-ox*nx-oz*nz;
+          const depthRadius=Math.abs(nx)*obstacle.hx+Math.abs(nz)*obstacle.hz;
+          const side=ox*tx+oz*tz,sideRadius=Math.abs(tx)*obstacle.hx+Math.abs(tz)*obstacle.hz;
+          if(depth+depthRadius>0&&Math.abs(side)-sideRadius<(depth+depthRadius)*width/(2*distance)+.35)return;
+        }
+        // Check the text span and the real framing distance, rather than a fixed 9-unit corridor.
+        for(const d of [0,distance*.5,distance])for(const side of [-1,-.5,0,.5,1]){
+          const span=d===0?width/2:.8;
+          if(!clear(cx+nx*d+tx*side*span,cz+nz*d+tz*side*span))return;
+        }
+        const cost=(cx-original.x)**2+(cz-original.z)**2+4*(yaw-angle)**2;
+        if(cost<bestCost){best={x:cx-tx*width/2,z:cz-tz*width/2,yaw,clear:true};bestCost=cost;}
+      }
+      for(const turn of [0,-.2,.2,-.4,.4,-.7,.7,-1.1,1.1,-1.5,1.5]){
+        consider(original.x,original.z,angle+turn);
+        for(const radius of [1,2,3,4,6,8])for(let i=0;i<24;i++){
+          const a=i*Math.PI/12;consider(original.x+Math.cos(a)*radius,original.z+Math.sin(a)*radius,angle+turn);
+        }
+      }
+      return best||{x:original.x-Math.cos(angle)*width/2,z:original.z+Math.sin(angle)*width/2,yaw:angle,clear:false};
+    }
+    const workCopy=root.STUDIO_WORK_INFO||{};
+    const sampleCopy={artist:'',title:'',bio:'',description:''};
     const labelReady = Promise.all([
       document.fonts.load('500 28px Pretendard'),
-      document.fonts.load('700 34px Pretendard'),
       document.fonts.load('700 72px Pretendard')
     ]);
     loader.manager.itemStart('studio-label-font');
     labelReady.catch(() => {}).then(() => {
       // Reuse identical copy textures across labels; the sample text is drawn only once.
       const textTextures = new Map();
-      const pad = 8, bodySize = 28, lineHeight = 48;
+      const pad = 8, lineHeight = 48 + .4 * 96 / 72, letterSpacing=-.1;
+      const measure=document.createElement('canvas').getContext('2d');
+      measure.font='500 '+bodySize+'px Pretendard';measure.letterSpacing=letterSpacing+'px';
       function textBlock(text, width, size = bodySize, weight = 500) {
         const key = JSON.stringify([text, width, size, weight]);
         if (textTextures.has(key)) return textTextures.get(key);
         const sheet = document.createElement('canvas');
         const ink = sheet.getContext('2d');
         const font = weight + ' ' + size + 'px Pretendard';
-        ink.font = font;
+        ink.font = font; ink.letterSpacing=letterSpacing+'px';
         const lines = [];
         for (const paragraph of text.split('\n')) {
           let line = '';
@@ -463,79 +485,89 @@
           }
           lines.push(line);
         }
-        const metrics = ink.measureText(/^\d+$/.test(text) ? text : '가나다');
+        const metrics = ink.measureText(size === bodySize ? '가나다' : text);
         const ascent = Math.ceil(metrics.actualBoundingBoxAscent || size * .8);
         const descent = Math.ceil(metrics.actualBoundingBoxDescent || size * .15);
         const contentHeight = ascent + descent + (lines.length - 1) * lineHeight;
-        sheet.width = width + pad * 2;
-        sheet.height = contentHeight + pad * 2;
-        ink.font = font; ink.fillStyle = '#000'; ink.textAlign = 'left'; ink.textBaseline = 'alphabetic';
+        const logicalWidth=width+pad*2, logicalHeight=Math.ceil(contentHeight+pad*2);
+        const density=Math.min(2,renderer.capabilities.maxTextureSize/Math.max(logicalWidth,logicalHeight));
+        sheet.width = Math.ceil(logicalWidth*density);
+        sheet.height = Math.ceil(logicalHeight*density);
+        ink.setTransform(density,0,0,density,0,0);
+        ink.font = font; ink.letterSpacing=letterSpacing+'px'; ink.fillStyle = '#000'; ink.textAlign = 'left'; ink.textBaseline = 'alphabetic';
         lines.forEach((line, row) => ink.fillText(line, pad, pad + ascent + row * lineHeight));
         const texture = new T.CanvasTexture(sheet);
         texture.colorSpace = T.SRGBColorSpace;
-        texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-        const block = {texture, width: sheet.width, height: sheet.height, contentHeight};
+        texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+        const block = {texture,width:logicalWidth,height:logicalHeight,contentHeight,lines,ascent,size,weight,lineHeight};
         textTextures.set(key, block);
         return block;
       }
-      SITES.forEach(([lx, lz, id]) => {
+      SITES.forEach(([lx, lz], index) => {
+        const id = index + 1;
+        if (id === 8) return;
         const copy = workCopy[id] || sampleCopy;
-        const credit = workCredit[id];
+        const heading=[copy.title,copy.artist].filter(Boolean).join(', ');
+        const infoWidth=Math.max(390,Math.ceil(measure.measureText(heading).width)+4);
+        const media=copy.medium?.trim()||'단채널 비디오, 실시간 반응';
+        const mediaBlock=textBlock(media,infoWidth);
+        const linkY=lineHeight+mediaBlock.contentHeight+lineHeight*.5;
+        const bioY=linkY+bodySize+lineHeight*.65;
+        const descriptionX=132+infoWidth+82;
         const columns = [
-          {x: 0, y: 0, block: textBlock(String(id), 104, 72, 700)},
-          {x: 530, y: 0, block: textBlock(copy.description, 600)}
+          {x:0,y:0,block:textBlock(String(id),104,72,700)},
+          {x:132,y:0,block:textBlock(heading,infoWidth)},
+          {x:132,y:lineHeight,block:mediaBlock},
+          {x:132,y:bioY,block:textBlock(copy.bio||'',Math.min(infoWidth,450))},
+          {x:descriptionX,y:0,block:textBlock(copy.description||'',600)}
         ];
-        // Artist name, then the title in 〈〉, above the bio in the middle column.
-        let bioTop = 0;
-        if (credit) {
-          const heading = textBlock(credit.artist + '\n〈' + credit.title + '〉', 316, 34, 700);
-          columns.push({x: 132, y: 0, block: heading});
-          bioTop = heading.contentHeight + 30;
-        }
-        columns.push({x: 132, y: bioTop, block: textBlock(copy.bio, 316)});
-        // Keep the original Korean glyph size in world units, including work 1's scale.
-        const pixelsPerUnit = id === 1 ? 325 : 240;
+        // Use the same Korean glyph size for every work.
         const label = new T.Group();
         label.name = 'work-label-' + id;
-        label.rotation.y = 0.20;
+        label.rotation.y = 0;
         const front = new T.Group(), back = new T.Group();
+        const frontText = new T.Group(), backText = new T.Group();
+        front.add(frontText);
+        back.add(backText);
         back.rotation.y = Math.PI;
-        // Mirror the complete layout on the back so number → bio → description still reads left to right.
-        const layoutWidth = 1130 / pixelsPerUnit;
+        // Both sides read number → title/artist/media/link → description.
+        const layoutWidth = (descriptionX+600) / pixelsPerUnit;
         back.position.x = layoutWidth;
-        for (const {x, y, block} of columns) {
+        for (const {x,y,block} of columns) {
           const material = new T.MeshBasicMaterial({map: block.texture, transparent: true, alphaTest: .08,
             depthTest: true, depthWrite: true, fog: false, toneMapped: false, side: T.FrontSide});
           const shape = new T.PlaneGeometry(block.width / pixelsPerUnit, block.height / pixelsPerUnit);
-          for (const side of [front, back]) {
+          for (const side of [frontText, backText]) {
             const plane = new T.Mesh(shape, material);
-            plane.position.set((x + block.width / 2 - pad) / pixelsPerUnit, (pad - y - block.height / 2) / pixelsPerUnit, 0);
+            plane.position.set((x + block.width / 2 - pad) / pixelsPerUnit, (pad - block.height / 2-y) / pixelsPerUnit, 0);
             plane.userData.preview = id;
             side.add(plane);
           }
         }
         label.add(front, back);
-        const lake = lz < 0 ? lakes[0] : lakes[1];
-        const afloat = Math.hypot(lx, lz - lake.z) < 4;
-        const entry = root.StudioPreview?.MEDIA?.[id];
-        const standalone = entry?.piece && !entry.poster && !entry.video ? entry.piece : null;
-        // Start the text past the artwork's right edge so the plate,
-        // overlay and side piece never overlap the label.
-        const clear = artworkRight(id, afloat) + LABEL_GAP;
-        const labelX = standalone ? clear : Math.max(afloat ? 0 : 2.4, clear);
-        const labelZ = standalone ? (standalone.at?.[2] ?? 0.4) + (afloat ? 0 : 0.15) : afloat ? 0 : 0.1;
-        const x = lx * LAND + (id === 11 ? 8.4 : labelX);
-        const z = lz * LAND + (id === 11 ? -0.4 : labelZ);
-        const lift = entry?.labelLift;
-        const textHeight = Math.max(...columns.map(column => column.y + column.block.contentHeight)) / pixelsPerUnit;
-        let floor = stood(lx, lz);
+        const textHeight = Math.max(...columns.map(column => column.y+column.block.contentHeight)) / pixelsPerUnit;
+        const {x,z,yaw,clear}=readingPlacement(id,layoutWidth,textHeight+.12);
+        label.rotation.y=yaw;
+        let floor = -Infinity;
         for (let i = 0; i <= 8; i++) {
           const span = layoutWidth * i / 8;
-          const y = surfaceLocal((x + span * Math.cos(.20)) / LAND, (z - span * Math.sin(.20)) / LAND);
+          const y = surfaceLocal((x + Math.cos(yaw)*span) / LAND, (z-Math.sin(yaw)*span) / LAND);
           if (Number.isFinite(y)) floor = Math.max(floor, y);
         }
-        const top = Math.max(stood(lx, lz) + (lift ?? (id === 11 ? 1.9 : afloat ? 2.15 : 2.45)), floor + textHeight + .55);
+        const top = floor + textHeight + 1.25;
         label.position.set(x, top, z);
+        label.userData={preview:id,width:layoutWidth,height:textHeight+.12,readingClear:!!clear};
+        label.userData.textSides=[frontText,backText];
+        label.userData.readingCopy={columns,width:layoutWidth*pixelsPerUnit,height:(textHeight+.12)*pixelsPerUnit,heading};
+        const mark=new T.Group(), spin=new T.Group();
+        mark.name='artist-link-'+id;mark.userData.artistLink=id;
+        // Follow the media line, aligned with the title and artist name.
+        mark.position.set(132/pixelsPerUnit+linkSize/2,-(linkY+bodySize/2)/pixelsPerUnit,.04);
+        spin.add(chain.clone());mark.add(spin);
+        // The stationary hit target remains easy to click as the printed symbol turns.
+        const hit=new T.Mesh(new T.SphereGeometry(linkSize*.75,8,6),new T.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false,colorWrite:false}));
+        hit.userData.artistLink=id;mark.add(hit);front.add(mark);
+        artistMarks.push({label,front,back,mark,spin,id});
         labels.push(label); group.add(label);
       });
     }).finally(() => loader.manager.itemEnd('studio-label-font'));
@@ -567,7 +599,7 @@
       return best;
     }
 
-    const mapSites = SITES.map(([lx, lz, id]) => ({id, x: lx, z: lz}));
+    const mapSites = SITES.map(([lx, lz], index) => ({id: index + 1, x: lx, z: lz})).filter(site => site.id !== 8);
     const map = buildMap({
       localOf,
       worldOf: (lx, lz) => [EIGHT.x + lx * LAND, EIGHT.z + lz * LAND],
@@ -580,7 +612,6 @@
     });
     map.panel.inert = true;
     map.panel.setAttribute('aria-hidden', 'true');
-    let pinned = false, pointerInside = false, pointerDown = false, focused = false;
     let introUntil = 0, idleUntil = 0, open = false, lastDraw = -Infinity, skipPaint = true;
     let wasEngaged = false, moving = false, onLand = false;
     const holdMs = 5000;
@@ -588,7 +619,7 @@
     const heading = new T.Vector3();
 
     function stayOpen(now) {
-      return pinned || pointerInside || pointerDown || focused || moving || now < introUntil || now < idleUntil;
+      return moving || now < introUntil || now < idleUntil;
     }
     function setOpen(next, now) {
       if (open === next) {
@@ -600,10 +631,6 @@
       map.panel.inert = !open;
       map.panel.setAttribute('aria-hidden', open ? 'false' : 'true');
       map.root.classList.toggle('is-open', open);
-      map.openBtn.inert = open;
-      map.openBtn.tabIndex = open ? -1 : 0;
-      map.openBtn.setAttribute('aria-hidden', open ? 'true' : 'false');
-      map.openBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
       if (open) {
         skipPaint = false;
         map.paint(latest, onLand, true);
@@ -622,44 +649,39 @@
       map.paint(latest, onLand, false);
     }
 
-    map.panel.addEventListener('pointerenter', () => { pointerInside = true; });
-    map.panel.addEventListener('pointerleave', () => {
-      pointerInside = false;
-      idleUntil = performance.now() + 3000;
-    });
-    map.panel.addEventListener('pointerdown', () => { pointerDown = true; });
-    map.panel.addEventListener('pointerup', () => {
-      pointerDown = false;
-      if (!pointerInside) idleUntil = performance.now() + 3000;
-    });
-    map.panel.addEventListener('pointercancel', () => { pointerDown = false; });
-    map.panel.addEventListener('focusin', () => { focused = true; });
-    map.panel.addEventListener('focusout', event => {
-      if (map.panel.contains(event.relatedTarget)) return;
-      focused = false;
-      idleUntil = performance.now() + 3000;
-    });
-    map.pin.addEventListener('click', () => togglePin());
-    map.openBtn.addEventListener('click', () => {
+    function showMap() {
       const now = performance.now();
-      idleUntil = now + 3000;
-      setOpen(true, now);
-      requestAnimationFrame(() => { if (open) map.pin.focus(); });
-    });
-
-    function togglePin() {
-      pinned = !pinned;
-      map.pin.setAttribute('aria-pressed', String(pinned));
-      const now = performance.now();
-      if (pinned) setOpen(true, now);
-      else idleUntil = now + 3000;
+      idleUntil=now+holdMs;
+      if(!open)setOpen(true,now);
     }
+    for(const event of ['pointermove','pointerdown','keydown','wheel'])
+      window.addEventListener(event,showMap,{passive:true});
 
     root.STUDIO_EXHIBITION = {eight: EIGHT, mounts};
 
     return {
       group,
       labels,
+      updateReadingText(camera,id){
+        camera.getWorldPosition(readingEye);
+        let activeLabel, activeFace;
+        for(const {label,front,back,mark,id:workId} of artistMarks){
+          label.updateWorldMatrix(true,false);
+          const m=label.matrixWorld.elements;
+          const facing=(readingEye.x-m[12])*m[8]+(readingEye.y-m[13])*m[9]+(readingEye.z-m[14])*m[10];
+          const face=facing>=0?front:back;
+          if(mark.parent!==face)face.add(mark);
+          if(workId===id){activeLabel=label;activeFace=face;}
+        }
+        labelReader.update(activeLabel,activeFace,camera,innerWidth,innerHeight);
+      },
+      focusLabels(id){for(const label of labels)label.visible=!id||label.userData.preview===id;},
+      layoutReport(){return labels.map(label=>{
+        label.updateWorldMatrix(true,false);
+        const w=label.userData.width;
+        const inside=Array.from({length:11},(_,i)=>label.localToWorld(new T.Vector3(w*i/10,0,0))).every(p=>contains(p.x,p.z));
+        return {id:label.userData.preview,inside,readingClear:label.userData.readingClear,link:!!root.STUDIO_ARTIST_LINKS?.[label.userData.preview]};
+      });},
       waterAt,
       waterExitPoint,
       pause() { endingLake.pause?.(); dropletLake.pause?.(); },
@@ -674,9 +696,13 @@
         introUntil = now + 6000;
         setOpen(true, now);
       },
-      togglePin,
+      showMap,
       sync(now, x, z, bodyY, camera, engaged, hidden) {
         waterClock.value = now * 0.001;
+        if(!hidden)for(const {spin,id} of artistMarks){
+          const t=now*.001+id*.7;
+          spin.rotation.set(0,t*.6,0);
+        }
         const eye = Math.abs(camera.position.y - waterLevel);
         for (const water of waters) {
           const band = water.userData.grazing ? 0.22 : 0.12;
@@ -845,8 +871,6 @@
     const panel = document.querySelector('#atlas-panel');
     const svg = document.querySelector('#atlas-svg');
     const rootEl = document.querySelector('#atlas');
-    const pin = document.querySelector('#atlas-pin');
-    const openBtn = document.querySelector('#atlas-open');
     const NS = 'http://www.w3.org/2000/svg';
     const view = 180;
     const baseExtent = 151;
@@ -888,51 +912,28 @@
       el('path', {class: 'lake-edge', d: pathOf(ring)}, group);
     }
 
-    // Numbers sit in the ink, so a number close to the shore or a lake is nudged inward
-    // until its whole box (plus a little air) lies on land. Numbers in a lake stay put.
-    const inLake = (x, z, pad) => opts.lakes.some(lake =>
-      Math.hypot(x, z - lake.z) < opts.shoreRadius(lake, Math.atan2(z - lake.z, x)) + pad);
-    const onLand = (x, z) => {
-      if (z <= opts.zMin || z >= opts.zMax) return false;
-      const e = opts.edges(z);
-      return x > e[0] && x < e[1];
-    };
+    // Names stay attached to their work locations; only 4 is slightly lower on the map.
     function labelSpot(site) {
-      if (inLake(site.x, site.z, 0)) return {x: site.x, z: site.z, lake: true};
-      // Half the number's box in island units, with generous air so it never hugs the shore.
-      const halfW = site.id >= 10 ? 16 : 12, halfH = 13;
-      const probes = [[-halfW, -halfH], [halfW, -halfH], [-halfW, halfH], [halfW, halfH], [0, -halfH], [0, halfH], [-halfW, 0], [halfW, 0]];
-      const toward = {x: 0, z: Math.max(-108, Math.min(112, site.z))};
-      let x = site.x, z = site.z;
-      for (let step = 0; step < 60; step++) {
-        if (probes.every(([dx, dz]) => onLand(x + dx, z + dz) && !inLake(x + dx, z + dz, 2))) break;
-        const dx = toward.x - x, dz = toward.z - z, len = Math.hypot(dx, dz);
-        if (len < 1.5) break;
-        x += dx / len * 1.5;
-        z += dz / len * 1.5;
-      }
-      return {x, z, lake: false};
+      return {x:site.x,z:site.z+(site.id===4?8:0)};
     }
     const marks = opts.sites.map(site => {
       const spot = labelSpot(site);
-      const g = el('g', {class: spot.lake ? 'stop on-lake' : 'stop', role:'button', tabindex:'0', 'aria-label':site.id + '번 작품으로 날아가기'}, layer);
+      const name=root.STUDIO_WORK_INFO?.[site.id]?.artist||String(site.id);
+      const g = el('g', {class:'stop',role:'button',tabindex:'0','aria-label':name+' 작품으로 날아가기'},layer);
       const travel = () => { const [x,z] = opts.worldOf(site.x,site.z); root.STUDIO_TRAVEL?.(x,z,site.id); };
       g.addEventListener('click', event => { event.stopPropagation(); travel(); });
       g.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); travel(); } });
-      el('circle', {r:'9', fill:'transparent'}, g);
-      el('circle', {class: 'near-ring', r: '7'}, g);
-      const label = el('text', {class: 'stop-number', y: '2.7'}, g);
-      label.textContent = String(site.id);
+      el('rect',{x:'-14',y:'-8',width:'28',height:'16',fill:'transparent'},g);
+      el('ellipse',{class:'near-ring',rx:'12',ry:'7'},g);
+      const label = el('text', {class: 'stop-name', y: '2.7'}, g);
+      label.textContent = name;
       return {g, site, spot};
     });
-    const player = el('g', {class: 'player'}, layer);
+    const player = el('g', {class: 'player', 'pointer-events': 'none'}, layer);
     const cone = el('path', {class: 'player-cone', d: 'M0,0L23.5,-10.6A26,26 0 0 1 23.5,10.6Z'}, player);
     el('circle', {class: 'player-dot', r: '4.6'}, player);
     const eightMark = el('text', {class: 'player-eight', y: '2.2'}, player);
     eightMark.textContent = '8';
-    const north = el('g', {class: 'north', transform: 'translate(15 17)'}, svg);
-    el('path', {d: 'M0,-7L3,0L0,-2L-3,0Z'}, north);
-    el('text', {y: '9'}, north).textContent = 'N';
 
     let lastScale, lastX, lastY, nearId = 0;
     svg.addEventListener('click', event => {
@@ -982,7 +983,7 @@
       cone.setAttribute('transform', `rotate(${facing.toFixed(1)})`);
     }
     paint({x: EIGHT.x, z: EIGHT.z});
-    return {panel, svg, root: rootEl, pin, openBtn, paint};
+    return {panel, svg, root: rootEl, paint};
   }
 
   root.createExhibition = createExhibition;

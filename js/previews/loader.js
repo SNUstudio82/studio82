@@ -56,13 +56,21 @@
     }
 
     async function loadPoster(work, tier) {
-      const width = work.tiers[tier].size;
+      const width = Math.min(work.tiers[tier].size, renderer?.capabilities?.maxTextureSize ?? Infinity);
       const mipmaps = tier === 'high';
+      const {poster, detailPoster} = work.media;
+      const source = mipmaps && detailPoster ? detailPoster : poster;
       let decoded = null;
       if (canBitmap) {
-        try { decoded = await bitmapPoster(work.media.poster, width); } catch (error) { decoded = null; }
+        try { decoded = await bitmapPoster(source, width); } catch (error) { decoded = null; }
       }
-      if (!decoded) decoded = await elementPoster(work.media.poster, width);
+      if (!decoded) {
+        try { decoded = await elementPoster(source, width); }
+        catch (error) {
+          if (source === poster) throw error;
+          decoded = await elementPoster(poster, width);
+        }
+      }
       let texture;
       if (decoded.bitmap) {
         texture = new T.Texture(decoded.bitmap);

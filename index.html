@@ -34,8 +34,8 @@
     <button data-key="ArrowUp" aria-label="앞으로">↑</button><button data-key="ArrowLeft" aria-label="왼쪽으로">←</button><button data-key="ArrowDown" aria-label="뒤로">↓</button><button data-key="ArrowRight" aria-label="오른쪽으로">→</button>
   </div>
   <div class="actions">
-    <button id="jump" type="button" aria-keyshortcuts="Space"><kbd>Space</kbd> 점프</button>
-    <button id="flight" type="button" aria-keyshortcuts="Shift F"><kbd>Shift</kbd> <span id="flight-label">이륙</span></button>
+    <button id="jump" type="button" aria-keyshortcuts="Space"><kbd>Space</kbd> <span class="action-label">점프</span></button>
+    <button id="flight" type="button" aria-keyshortcuts="Shift F"><kbd>Shift</kbd> <span id="flight-label" class="action-label">이륙</span></button>
   </div>
   </div>
   <span id="travel-status" class="sr-only" role="status"></span>
@@ -43,10 +43,8 @@
     <div id="atlas" class="atlas">
       <div id="atlas-panel" class="atlas-panel" aria-hidden="true">
         <svg id="atlas-svg" class="atlas-map" viewBox="0 0 180 180" role="group" aria-label="전시 작품 지도"></svg>
-        <button type="button" id="atlas-pin" aria-pressed="false" aria-label="지도 고정" title="지도 고정 (M)"><svg viewBox="0 0 24 24"><circle class="pin-dot" cx="12" cy="12" r="3.1"/><path d="M12 4.5v3M12 16.5V19.5M4.5 12h3M16.5 12H19.5"/></svg></button>
-        <p class="sr-only">전시 공간은 8자 섬입니다. 아이보리 회색 섬 위의 숫자는 작품 위치이고, 작품 번호 8은 생략되어 있으며, 흰 원 안의 8은 나의 현재 위치이며, 그 앞의 옅은 부채꼴은 내가 바라보는 방향입니다. 가까이 있는 작품 번호에는 고리가 생깁니다. 호수 물속에도 들어갈 수 있고, 북쪽 호수에서는 투명한 물고기들이 떠다닙니다. 한 마리씩 다가와 잠시 무늬를 남긴 뒤 떠납니다. 절벽 밖으로 나가면 다시 돌아옵니다. 지도의 위쪽은 북쪽입니다.</p>
+        <p class="sr-only">전시 공간은 8자 섬입니다. 아이보리 회색 섬 위의 작가 이름은 작품 위치이고, 흰 원 안의 8은 나의 현재 위치이며, 그 앞의 옅은 부채꼴은 내가 바라보는 방향입니다. 가까이 있는 작가 이름에는 고리가 생깁니다. 호수 물속에도 들어갈 수 있고, 북쪽 호수에서는 투명한 물고기들이 떠다닙니다. 한 마리씩 다가와 잠시 무늬를 남긴 뒤 떠납니다. 절벽 밖으로 나가면 다시 돌아옵니다. 지도의 위쪽은 북쪽입니다.</p>
       </div>
-      <button type="button" id="atlas-open" aria-expanded="false" aria-controls="atlas-panel" aria-label="지도 열기" title="지도 열기 (M)"><svg viewBox="0 0 24 24"><path d="M4 7.5 9 5.5l6 2 5-2v11l-5 2-6-2-5 2z"/><path d="M9 5.5v11M15 7.5v11"/></svg></button>
     </div>
 
   </div>
@@ -56,18 +54,27 @@
   <span class="water-exit-label">물에서 나가기</span>
 </button>
 <div id="veil" hidden aria-hidden="true"><div class="mist"></div><div class="fill"></div></div>
+<p id="artist-link-note" role="status" hidden></p>
 </main>
-<!-- 조한진's piece (exhibition 12) runs on its own three.js r187 as modules, loaded only when someone walks up to it. -->
-<script type="importmap">{"imports":{"three":"./assets/%EC%A1%B0%ED%95%9C%EC%A7%84/rhythm_visualiser_lite/vendor/three.module.js"}}</script>
 <script src="vendor/three.js"></script>
+<script src="js/exhibition-info.js"></script>
+<script src="js/artist-links.js"></script>
+<script src="js/travel-route.js"></script>
 <script src="js/previews/catalog.js"></script>
 <script src="js/previews/cache.js"></script>
 <script src="js/previews/loader.js"></script>
 <script src="js/previews/sculpture.js"></script>
 <script src="js/previews/glb.js"></script>
+<script src="assets/mob/light.js"></script>
+<script src="assets/mob/relations.js"></script>
+<script src="assets/mob/individuals.js"></script>
+<script src="assets/mob/visitor.js"></script>
+<script src="js/previews/mob-field.js"></script>
+<script src="js/previews/mob-review.js"></script>
 <script src="js/previews/stage.js"></script>
 <script src="js/ending-lake.js"></script>
 <script src="js/droplet-lake.js"></script>
+<script src="js/label-reader.js"></script>
 <script src="js/exhibition.js"></script>
 <script src="js/main.js"></script>
 </body>

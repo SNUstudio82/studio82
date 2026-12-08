@@ -238,10 +238,7 @@
       return {drop: false, face, x: worldPoint.x, y: worldPoint.y, z: worldPoint.z, nx: worldNormal.x, ny: worldNormal.y, nz: worldNormal.z};
     }
     const skin = makeSkin(T, model, shell, inv, min, max);
-    const flightBounds = bounds.clone().expandByScalar(1);
-    flightBounds.min.y = -1;
-    flightBounds.max.y = 1;
-    return {hit, project, nearest, pushOut, wrap, center, radius: size.length() * 0.5, minY: bounds.min.y, maxY: bounds.max.y, flightBounds, steelAt: skin.steelAt};
+    return {hit, project, nearest, pushOut, wrap, center, radius: size.length() * 0.5, minY: bounds.min.y, maxY: bounds.max.y, steelAt: skin.steelAt};
   }
 
   // What the outside of the column is made of, face by face: for each cell of each

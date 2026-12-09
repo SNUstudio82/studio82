@@ -828,7 +828,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     flightLabel.textContent=mode==='flying'?'착륙':mode==='landing'?'다시 이륙':'이륙';
     flightButton.toggleAttribute('data-landing-action',mode==='flying');
     steerHint.textContent=inFlight?'↑↓ 고도 · ←→ 선회':'이동';
-    travelStatus.textContent=mode==='flying'?'비행 중. 위아래로 고도를 조절하고, 화면을 좌우로 끌어 둘러봅니다.':
+    travelStatus.textContent=mode==='flying'?'비행 중. 위아래로 고도를 조절하고, 마우스를 움직이거나 화면을 끌어 둘러봅니다.':
       mode==='landing'?'착륙 중':mode==='falling'?'절벽에서 떨어져 곧 돌아옵니다.':mode==='jumping'?'점프':'지상';
     contact.visible=mode==='ground'||mode==='jumping';
     if(next==='ground'){lookFree=false;lookOffset=0;}
@@ -1163,8 +1163,8 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     if(e.detail>0&&e.target?.closest?.('button')) canvas.focus({preventScroll:true});
   });
   function releaseStick(){stick=null;touchStick.classList.remove('is-active');}
-  function clearInput(){held.clear();releaseStick();drag=null;}
-  let drag=null, lookFree=false, lookOffset=0;
+  function clearInput(){held.clear();releaseStick();drag=null;mousePoint=null;}
+  let drag=null, mousePoint=null, lookFree=false, lookOffset=0;
   function performPadAction(action){
     if(action==='map'){exhibition.showMap();return;}
     if(cliffFade||homing) return;
@@ -1256,6 +1256,12 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   }
   world.addEventListener('selectstart',blockTouchSelection);
   world.addEventListener('contextmenu',blockTouchSelection);
+  canvas.addEventListener('pointerenter',e=>{
+    if(e.pointerType==='mouse') mousePoint={x:e.clientX,y:e.clientY};
+  });
+  canvas.addEventListener('pointerleave',e=>{
+    if(e.pointerType==='mouse') mousePoint=null;
+  });
   canvas.addEventListener('pointerdown',e=>{
     if(e.button!==0||cliffFade) return;
     const rect=canvas.getBoundingClientRect();
@@ -1274,6 +1280,9 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     drag={id:e.pointerId,x:e.clientX,y:e.clientY,ox:e.clientX,oy:e.clientY,moved:false};
   });
   canvas.addEventListener('pointermove',e=>{
+    const previousMousePoint=mousePoint;
+    const isMouse=e.pointerType==='mouse';
+    if(isMouse) mousePoint={x:e.clientX,y:e.clientY};
     if(stick?.id===e.pointerId){
       const dx=e.clientX-stick.ox,dy=e.clientY-stick.oy,length=Math.hypot(dx,dy);
       const scale=length>stickRadius?stickRadius/length:1;
@@ -1284,7 +1293,12 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       positionStick(stick.ox-rect.left,stick.oy-rect.top,dx*scale,dy*scale);
       return;
     }
-    if (!drag || drag.id!==e.pointerId) return;
+    if(drag?.id!==e.pointerId){
+      // Keep the framing steady for automatic travel, reading and link selection.
+      if(isMouse&&previousMousePoint&&!e.buttons&&!drag&&sceneReady&&!paused&&!cliffFade&&!homing&&!arrival&&!inspecting)
+        turnView((e.clientX-previousMousePoint.x)*.0035,(e.clientY-previousMousePoint.y)*.0026);
+      return;
+    }
     if(Math.hypot(e.clientX-drag.ox, e.clientY-drag.oy)>5){
       drag.moved=true;
       if((mode==='flying'||mode==='landing') && (homing||roofDrop)){

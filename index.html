@@ -10,6 +10,7 @@
 <body>
 <main id="world" aria-label="Studio 82 화강암 들판">
 <canvas id="scene" tabindex="0" aria-label="방향키나 WASD로 이동합니다. 스페이스바는 점프, Shift는 이륙과 착륙입니다. 비행 중에는 위아래 키로 상승과 하강, 좌우 키로 선회하고, 화면을 끌어 좌우를 볼 수 있습니다."></canvas>
+<div id="touch-stick" aria-hidden="true" hidden><span></span></div>
 <header>
   <h1 class="identity"><button type="button" id="home-title" title="처음 위치로" aria-label="Studio 82, 처음 위치로">Studio 82</button></h1>
   <div class="toolbar">
@@ -22,18 +23,16 @@
   <div class="controls">
   <div class="help">
     <div id="help-panel" class="help-panel" hidden>
-      <p><span id="steer-hint">이동</span><span>방향키 · WASD</span></p>
-      <p><span>시점</span><span>드래그</span></p>
-      <p><span>점프</span><span>Space</span></p>
-      <p><span>이륙</span><span>Shift</span></p>
-      <p><span>지도</span><span>M</span></p>
+      <p><span id="steer-hint">이동</span><span class="desktop-hint">방향키 · WASD</span><span class="mobile-hint">왼쪽 화면을 밀기</span></p>
+      <p><span>시점</span><span class="desktop-hint">드래그</span><span class="mobile-hint">오른쪽 화면을 끌기</span></p>
+      <p class="desktop-hint"><span>점프</span><span>Space</span></p>
+      <p class="desktop-hint"><span>이륙</span><span>Shift</span></p>
+      <p class="desktop-hint"><span>지도</span><span>M</span></p>
     </div>
     <button type="button" id="help" aria-expanded="false" aria-controls="help-panel" aria-label="조작 안내" title="조작 안내">?</button>
   </div>
-  <div class="touch-guide" aria-label="이동 키">
-    <button data-key="ArrowUp" aria-label="앞으로">↑</button><button data-key="ArrowLeft" aria-label="왼쪽으로">←</button><button data-key="ArrowDown" aria-label="뒤로">↓</button><button data-key="ArrowRight" aria-label="오른쪽으로">→</button>
-  </div>
   <div class="actions">
+    <button id="mobile-work-link" type="button" hidden>작품 링크</button>
     <button id="jump" type="button" aria-keyshortcuts="Space"><kbd>Space</kbd> <span class="action-label">점프</span></button>
     <button id="flight" type="button" aria-keyshortcuts="Shift F"><kbd>Shift</kbd> <span id="flight-label" class="action-label">이륙</span></button>
   </div>

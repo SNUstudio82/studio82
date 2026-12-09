@@ -1,0 +1,51 @@
+[「소리 매듭」 투명 배경 영상 사용법]  박동원
+
+■ 파일
+- 박동원_소리매듭_preview_20s_알파.mp4  (MP4, H.264, 1920×2160, 30fps, 20초, 약 16MB, 소리 포함)
+
+■ 영상 구조
+화면이 위아래 두 칸으로 나뉘어 있습니다.
+- 위 칸: 실제 영상(색)
+- 아래 칸: 투명도(흰색 = 보임, 검정 = 투명)
+두 칸을 합쳐서 그리면 배경이 투명한 영상이 됩니다. 일반 MP4(H.264)라서 크롬, 사파리, 아이폰 모두에서 재생됩니다.
+
+■ 재생 방식
+- 반복 재생(loop), 기본 무음(muted) 권장
+- 장면: A → B → C → C 확대, 각 5초. 마지막 장면에서 처음으로 자연스럽게 이어집니다.
+- 소리가 작품 이해에 중요하니, 가능하면 '소리 켜기' 조작을 부탁드립니다.
+
+■ three.js에서 쓰는 예시 (영상을 평면에 붙이는 경우)
+
+const video = document.createElement('video');
+video.src = '박동원_소리매듭_preview_20s_알파.mp4';
+video.loop = true; video.muted = true; video.playsInline = true; video.crossOrigin = 'anonymous';
+video.play();
+
+const tex = new THREE.VideoTexture(video);
+const mat = new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  uniforms: { map: { value: tex } },
+  vertexShader: `
+    varying vec2 vUv;
+    void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+  fragmentShader: `
+    uniform sampler2D map;
+    varying vec2 vUv;
+    void main(){
+      vec3 col = texture2D(map, vec2(vUv.x, 0.5 + vUv.y * 0.5)).rgb;   // 위 칸 = 색
+      float a  = texture2D(map, vec2(vUv.x,        vUv.y * 0.5)).r;    // 아래 칸 = 투명도
+      gl_FragColor = vec4(col, a);
+    }`
+});
+// 평면 비율은 16:9 (위 칸 하나 기준)
+const plane = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.9), mat);
+scene.add(plane);
+
+※ three.js 버전에 따라 색이 약간 어둡게 보이면 fragmentShader 마지막에
+   #include <colorspace_fragment>  (r152 이상) 또는 #include <encodings_fragment> 를 추가해 주세요.
+
+■ 일반 웹페이지(canvas)에서 쓰는 경우
+video를 canvas에 위 칸·아래 칸으로 나눠 그린 뒤, 아래 칸의 밝기를 위 칸의 알파 값으로 옮기면 됩니다.
+(WebGL 방식이 가장 가볍고 매끄럽습니다.)
+

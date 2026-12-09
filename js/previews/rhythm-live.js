@@ -168,8 +168,6 @@ export function create(T) {
   const audio = new FieldAudio(clock);
   const object = new T.Group();
   object.name = 'rhythm-installation';
-  // The artist's front faces the inland approach, with room to circle the work.
-  object.rotation.y = Math.PI;
   const headGeometry = new T.SphereGeometry(STROKE_RADIUS * 1.6, 8, 6);
   const fogUniforms = T.UniformsUtils.clone(T.UniformsLib.fog);
 
@@ -240,7 +238,9 @@ export function create(T) {
     }
     const ringAlpha = rippleOpacity(cyclePhase, duration);
     ring.visible = cyclePhase > 0 && ringAlpha > 0;
-    ring.scale.setScalar(1.3 * lastLayer.geometry.radius * UNIT * cyclePhase / duration);
+    const radius = Math.min(2.45, 1.3 * lastLayer.geometry.radius * UNIT * cyclePhase / duration);
+    ring.scale.setScalar(radius);
+    ring.position.y = -radius - 0.2;
     ring.material.opacity = ringAlpha * 0.75;
     setColors(elapsed / duration);
   }

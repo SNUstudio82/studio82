@@ -33,6 +33,55 @@ function openBrowser(url) {
   spawn(command, [url], { detached: true, stdio: 'ignore' }).unref();
 }
 
+function serveVideo(req, res, file, type) {
+  fs.stat(file, (error, stat) => {
+    if (res.destroyed) return;
+    if (error || !stat.isFile()) {
+      const missing = !error || error.code === 'ENOENT';
+      res.writeHead(missing ? 404 : 500);
+      res.end(missing ? 'Not found' : 'Error');
+      return;
+    }
+    const headers = {
+      'Content-Type': type, 'Cache-Control': 'no-cache',
+      'Accept-Ranges': 'bytes', 'Content-Length': stat.size
+    };
+    let status = 200, range;
+    if (req.headers.range && !req.headers['if-range']) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
+      const start = match?.[1] ? Number(match[1]) : Math.max(0, stat.size - Number(match?.[2]));
+      const end = match?.[1] && match[2] ? Math.min(stat.size - 1, Number(match[2])) : stat.size - 1;
+      if (!match || (!match[1] && !match[2]) || !Number.isSafeInteger(start) || start > end) {
+        res.writeHead(416, {'Accept-Ranges': 'bytes', 'Content-Range': 'bytes */' + stat.size});
+        res.end();
+        return;
+      }
+      status = 206;
+      range = {start, end};
+      headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + stat.size;
+      headers['Content-Length'] = end - start + 1;
+    }
+    if (req.method === 'HEAD') {
+      res.writeHead(status, headers);
+      res.end();
+      return;
+    }
+    const video = fs.createReadStream(file, range);
+    res.once('close', () => video.destroy());
+    video.once('open', () => {
+      res.writeHead(status, headers);
+      video.pipe(res);
+    });
+    video.on('error', error => {
+      if (res.headersSent) res.destroy(error);
+      else {
+        res.writeHead(error.code === 'ENOENT' ? 404 : 500);
+        res.end();
+      }
+    });
+  });
+}
+
 const server = http.createServer((req, res) => {
   let pathname = '/';
   try {
@@ -50,13 +99,17 @@ const server = http.createServer((req, res) => {
     res.end('Forbidden');
     return;
   }
+  const type = types[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  if (type.startsWith('video/')) {
+    serveVideo(req, res, file, type);
+    return;
+  }
   fs.readFile(file, (error, data) => {
     if (error) {
       res.writeHead(error.code === 'ENOENT' ? 404 : 500);
       res.end(error.code === 'ENOENT' ? 'Not found' : 'Error');
       return;
     }
-    const type = types[path.extname(file).toLowerCase()] || 'application/octet-stream';
     res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
     res.end(data);
   });

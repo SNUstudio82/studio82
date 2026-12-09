@@ -19,6 +19,7 @@
     const items = [];
     const raycaster = new T.Raycaster();
     const pointer = new T.Vector2();
+    const linkProjection = new T.Vector3();
     let started = false;
     let engaged = null;
     const players = new Map();
@@ -40,11 +41,40 @@
         color: media ? 0xffffff : 0xd9d3c8,
         transparent: true,
         opacity: media ? 0 : 1,
-        depthWrite: true,
+        depthWrite: !work.packedAlphaVideo,
         alphaTest: media ? 0.02 : 0,
         toneMapped: !media,
-        side: T.DoubleSide
+        side: T.DoubleSide,
+        forceSinglePass: !!work.packedAlphaVideo
       });
+    }
+
+    function usePackedVideoAlpha(mesh) {
+      const material = mesh.material;
+      const inset = {value: 0};
+      const mapFragment = T.ShaderChunk.map_fragment.replace(
+        'vec4 sampledDiffuseColor = texture2D( map, vMapUv );',
+        `vec4 sampledDiffuseColor;
+        if (packedVideoInset > 0.0) {
+          // VideoTexture flips Y. The top half contains color, the bottom half contains the mask.
+          float row = mix(packedVideoInset, 0.5 - packedVideoInset, vMapUv.y);
+          vec3 rgb = texture2D(map, vec2(vMapUv.x, row + 0.5)).rgb;
+          float alpha = texture2D(map, vec2(vMapUv.x, row)).r;
+          sampledDiffuseColor = vec4(rgb, alpha);
+        } else {
+          sampledDiffuseColor = texture2D(map, vMapUv);
+        }`
+      );
+      material.onBeforeCompile = shader => {
+        shader.uniforms.packedVideoInset = inset;
+        shader.fragmentShader = 'uniform float packedVideoInset;\n' +
+          shader.fragmentShader.replace('#include <map_fragment>', mapFragment);
+      };
+      mesh.onBeforeRender = () => {
+        const map = material.map;
+        const height = map?.isVideoTexture ? map.image.videoHeight : 0;
+        inset.value = height ? 0.5 / height : 0;
+      };
     }
 
     const PLATE_WIDTH = 5.68;
@@ -97,13 +127,9 @@
       const group = new T.Group();
       group.name = 'preview-' + work.id;
       // A mount is part of the world; orbiting the camera cannot move its children.
-      group.rotation.y = work.yaw;
-      const afloat = work.y < -0.4;
-      group.position.set(
-        work.kind === 'mob' ? work.x : work.kind === 'model' ? work.x - 3.6 : afloat ? work.x : work.x - 1.55,
-        work.y,
-        work.kind === 'mob' ? work.z : work.kind === 'model' ? work.z - 2.2 : afloat ? work.z : work.z + 0.15
-      );
+      group.rotation.y = work.kind === 'mob' ? 0 : work.yaw;
+      const {afloat} = work;
+      group.position.set(work.x, work.y, work.z);
       let mesh;
       let material;
       let foot = 0, mob = null;
@@ -112,7 +138,7 @@
         mesh = mob.group;
       } else if (work.kind === 'model') {
         mesh = new T.Group();
-        mesh.userData.height = 5.3;
+        mesh.userData.height = work.bounds.height;
         api.loadSculpture(T, work.model).then(model => {
           model.rotation.y = 0.4;
           model.position.y -= 0.02;
@@ -150,6 +176,7 @@
         const plateWidth = work.width || PLATE_WIDTH;
         const plateHeight = plateWidth / aspect;
         mesh = new T.Mesh(new T.PlaneGeometry(plateWidth, plateHeight), material);
+        if (work.packedAlphaVideo) usePackedVideoAlpha(mesh);
         // Works on the water float high like the lake work (7), clear of their number label.
         foot = work.foot != null ? work.foot : afloat ? 3.05 : 0.45;
         mesh.position.y = plateHeight * 0.5 + foot;
@@ -409,7 +436,9 @@
       video.addEventListener('loadedmetadata', () => {
         if (item.clipTime && Number.isFinite(video.duration)) video.currentTime = Math.min(item.clipTime, Math.max(0, video.duration - 0.05));
       });
-      video.addEventListener('loadeddata', () => { state.ready = state.framed = true; });
+      const firstFrame = () => { state.ready = state.framed = true; };
+      video.addEventListener('loadeddata', firstFrame);
+      video.addEventListener('playing', firstFrame);
       video.addEventListener('error', () => { state.failed = true; });
       video.loop = clips.length <= 1;
       video.addEventListener('ended', () => {
@@ -431,6 +460,7 @@
         item.showingVideo = false;
         const asset = item.bound && cache.get(item.bound);
         if (asset?.texture) item.material.map = asset.texture; else resetPlate(item);
+        if (item.work.packedAlphaVideo) item.material.needsUpdate = true;
       }
       texture.dispose(); players.delete(item.work.id);
     }
@@ -443,14 +473,15 @@
       if (!state && play && started && !item.videoFailed) state = openPlayer(item, high);
       if (!state) return;
       const video = state.video;
+      // Safari may wait for play() before producing loadeddata. Keep the poster until a frame arrives.
       if (!play) {
         state.wanted = false;
         if (!video.paused) video.pause();
-      } else if (state.ready && !state.wanted && performance.now() >= state.retryAt) {
+      } else if ((state.ready || item.work.packedAlphaVideo) && !state.wanted && performance.now() >= state.retryAt) {
         state.wanted = true;
         video.play().catch(() => { state.wanted = false; state.retryAt = performance.now() + 2000; });
       }
-      if (item.work.hear) {
+      if (state.ready && item.work.hear) {
         const [far, near] = item.work.hear;
         const allowed = play && high && window.STUDIO_AUDIBLE !== false && navigator.userActivation?.hasBeenActive !== false;
         const gain = allowed ? 1 - T.MathUtils.smoothstep(item.dist, near, far) : 0;
@@ -459,6 +490,7 @@
       if (play && state.framed && item.material.map !== state.texture) {
         item.showingVideo = true;
         item.material.map = state.texture;
+        if (item.work.packedAlphaVideo) item.material.needsUpdate = true;
         item.material.color.set(0xffffff); item.material.opacity = 1;
       }
     }
@@ -491,25 +523,124 @@
       return warm;
     }
 
-    function viewFor(id,aspect=1.5,fov=45){
-      const label=opts.labels.find(label=>label.userData.preview===Number(id));
-      if(!label)return null;
-      label.updateWorldMatrix(true,false);
-      const width=label.userData.width,height=label.userData.height;
-      const center=label.localToWorld(new T.Vector3(width/2,-height/2,0));
-      const inward=label.getWorldDirection(new T.Vector3());
-      const half=Math.tan(T.MathUtils.degToRad(fov*.5));
-      // Frame only the writing. Camera and landing share an inland approach.
-      const distance=Math.max(3,width/(2*half*Math.max(.3,aspect)),height/(2*half))*1.28;
-      let landing=null;
-      for(const d of [distance,distance*.9,distance*.8,3]){
-        const point=center.clone().addScaledVector(inward,d),floor=opts.groundAt(point.x,point.z);
-        if(!Number.isFinite(floor)||opts.waterAt?.(point.x,point.z,floor))continue;
-        landing={x:point.x,z:point.z,y:floor};break;
+    const views = new Map();
+    function artworkCorners(item) {
+      const {work, mesh, foot} = item;
+      let width, depth, bottom, top;
+      if (work.bounds) {
+        ({width, depth} = work.bounds);
+        if (work.kind === 'model') {
+          const x = width, z = depth;
+          width = x * Math.cos(.4) + z * Math.sin(.4);
+          depth = z * Math.cos(.4) + x * Math.sin(.4);
+        }
+        bottom = 0;
+        top = work.bounds.height;
+      } else if (work.spatial) {
+        width = work.width; depth = work.spatial.depth;
+        bottom = 0.6; top = work.spatial.height + 0.6;
+      } else if (work.piece) {
+        width = depth = work.piece.size * Math.sqrt(3);
+        bottom = work.piece.at[1] + foot - width / 2;
+        top = bottom + width;
+      } else {
+        width = mesh.geometry.parameters.width;
+        const height = mesh.geometry.parameters.height * mesh.scale.y;
+        depth = 0;
+        bottom = foot; top = foot + height;
+        if (work.overlay) {
+          const overlaySize = work.overlay.scale * (work.overlay.square ? Math.min(width, height) : height);
+          top += work.overlay.lift + overlaySize / 2;
+        }
       }
-      if(!landing)return null;
-      const eye=new T.Vector3(landing.x,Math.max(center.y,landing.y+1.65),landing.z);
-      return {id:Number(id),landing,eye,target:center,inward};
+      const corners = [];
+      for (const x of [-width/2, width/2]) for (const y of [bottom, top]) for (const z of [-depth/2, depth/2]) {
+        corners.push(item.group.localToWorld(new T.Vector3(x,y,z)));
+      }
+      return corners;
+    }
+
+    function viewFor(id, aspect = 1.5, fov = 45) {
+      id = Number(id);
+      const cached = views.get(id);
+      if (cached?.aspect === aspect && cached.fov === fov) return cached.frame;
+      const label = opts.labels.find(node => node.userData.preview === id);
+      const item = items.find(entry => entry.work.id === id);
+      if (!label || !item) return null;
+
+      const {width, height} = label.userData;
+      const center = label.localToWorld(new T.Vector3(width/2, -height/2, 0));
+      const inward = label.getWorldDirection(new T.Vector3());
+      const text = [new T.Vector3(0,0,0), new T.Vector3(width,0,0),
+        new T.Vector3(0,-height,0), new T.Vector3(width,-height,0)].map(point => label.localToWorld(point));
+      const art = item.work.readingBeside ? artworkCorners(item) : null;
+      const cameraAspect = Math.max(.2, aspect);
+      const probe = new T.PerspectiveCamera(fov, cameraAspect, .05, 240);
+      const projected = new T.Vector3();
+      const half = Math.tan(T.MathUtils.degToRad(fov / 2));
+      const fit = Math.max(1.7, width / (2 * half * cameraAspect * .93), height / (2 * half * .84));
+
+      function screenBounds(points) {
+        let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
+        for (const p of points) {
+          projected.copy(p).applyMatrix4(probe.matrixWorldInverse);
+          if (projected.z >= -probe.near) continue;
+          projected.applyMatrix4(probe.projectionMatrix);
+          left = Math.min(left, projected.x); right = Math.max(right, projected.x);
+          bottom = Math.min(bottom, projected.y); top = Math.max(top, projected.y);
+        }
+        return {left, right, bottom, top};
+      }
+
+      const approaches = [];
+      const distances = [.96,1,1.04,1.12,1.24,1.38,1.6].map(factor => fit * factor);
+      distances.push(3,4.5,6,8,10,13,17,21,27);
+      for (const distance of distances) {
+        const point = center.clone().addScaledVector(inward, distance);
+        const floor = opts.groundAt(point.x, point.z);
+        if (!Number.isFinite(floor)) continue;
+        const water = opts.waterAt?.(point.x, point.z, floor);
+        approaches.push({distance, point, floor, water});
+      }
+      const dryApproaches = approaches.filter(approach => !approach.water);
+      let frame = null, best = Infinity;
+      for (const {distance, point, floor, water} of approaches) {
+        if (!dryApproaches.length) break;
+        // The camera can frame the text from above water while the visitor lands on the bank.
+        const preferred = Math.min(distance, 12);
+        const site = dryApproaches.reduce((a,b) =>
+          Math.abs(a.distance-preferred) <= Math.abs(b.distance-preferred) ? a : b);
+        const landing = {x:site.point.x, z:site.point.z, y:site.floor};
+        const eyeFloor = water ? Math.max(floor, center.y - 1.5) : floor;
+        for (const lift of [0, .5, 1.15, 2]) {
+          const eye = new T.Vector3(point.x, Math.max(eyeFloor + 1.1, center.y) + lift, point.z);
+          probe.position.copy(eye);
+          probe.lookAt(center);
+          probe.updateMatrixWorld();
+          const {left, right, bottom, top} = screenBounds(text);
+          const fill = Math.max((right-left)/1.86, (top-bottom)/1.68);
+          const overflow = Math.max(0, -left-.95, right-.95, -bottom-.88, top-.88);
+          let blocked = 0;
+          for (let i = 1; i < 8; i++) {
+            projected.copy(eye).lerp(center, i/8);
+            if (opts.groundAt(projected.x, projected.z) > projected.y - .14) blocked++;
+          }
+          let overlap = 0;
+          if (art) {
+            const behind = screenBounds(art);
+            const w = Math.max(0, Math.min(right, behind.right) - Math.max(left, behind.left));
+            const h = Math.max(0, Math.min(top, behind.top) - Math.max(bottom, behind.bottom));
+            overlap = w*h / ((right-left)*(top-bottom));
+          }
+          const score = 960*overflow**2 + blocked*15 + overlap*90 + Math.abs(1-fill)*9 + lift*.15;
+          if (score < best) {
+            best = score;
+            frame = {id, landing, eye, target:center, inward};
+          }
+        }
+      }
+      views.set(id, {aspect, fov, frame});
+      return frame;
     }
     return {
       viewFor,
@@ -545,14 +676,15 @@
         if (!player) return null;
         return {work:player.item.work, time:player.video.currentTime, duration:player.video.duration, dist:player.item.dist};
       },
-      press(clientX, clientY) {
+      press(clientX, clientY, linkRadius = 0) {
         const rect = opts.canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
         pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
         pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
         raycaster.setFromCamera(pointer, opts.camera);
         const works = items.filter(item => item.work.kind !== 'piece' || item.mesh.visible).map(item => item.group);
-        const hits = raycaster.intersectObjects([...works, ...(opts.labels || []).filter(label=>label.visible)], true);
+        const labels = (opts.labels || []).filter(label => label.visible);
+        const hits = raycaster.intersectObjects([...works, ...labels], true);
         engaged = null;
         if (hits.length) {
           let obj = hits[0].object;
@@ -564,6 +696,21 @@
             }
             obj = obj.parent;
           }
+        }
+        if (linkRadius > 0) {
+          let nearest = linkRadius, link;
+          for (const label of labels) {
+            const id = label.userData.preview;
+            if (!root.STUDIO_ARTIST_LINKS?.[id]) continue;
+            const mark = label.getObjectByName('artist-link-' + id);
+            if (!mark) continue;
+            mark.getWorldPosition(linkProjection).project(opts.camera);
+            if (Math.abs(linkProjection.z) > 1) continue;
+            const distance = Math.hypot((linkProjection.x-pointer.x)*rect.width/2,
+              (linkProjection.y-pointer.y)*rect.height/2);
+            if (distance < nearest) { nearest = distance; link = id; }
+          }
+          if (link) return {artistLink: link};
         }
         if (!engaged) return null;
         return {

@@ -15,28 +15,31 @@
 (function (root) {
   'use strict';
 
-  const RHYTHM_SCALE = 2;
+  const TOWER = {width: 14.77, height: 33.68, depth: 13.77};
+  const WORK_SPAN = TOWER.height * 2 / 5;
+  const RHYTHM_SCALE = WORK_SPAN / 6.2;
+  const SOUNDKNOT_ALPHA = '박동원/소리매듭-투명/';
   const MEDIA = {
     1: {kind: 'mob', population: 100, motionScale: 1.4, labelLift: 3.0},
     // 이시은 〈Paint by Numbers〉: 가까이서 작은 숫자를 읽을 수 있도록 원본 폭을 사용합니다.
     6: {poster: '이시은/이시은 프리뷰.png', aspect: 1600 / 1300, posterWidth: 1600},
     9: {poster: 'work-09-notation-321.png', detailPoster: '손서영/손서영 최종.png',
-      aspect: 4641 / 2348, width: 9, foot: 1.1, posterWidth: 2560},
+      aspect: 4641 / 2348, foot: 1.1, posterWidth: 2560},
     // 조한진 〈RhythmicVisual v12-lite〉: 일곱 리듬 커브를 앞뒤로 배치한 실시간 설치.
-    12: {kind: 'spatial', live: 'rhythm-live.js', width: 9 * RHYTHM_SCALE, hear: [14, 5],
+    12: {kind: 'spatial', live: 'rhythm-live.js', width: WORK_SPAN, hear: [14, 5],
       spatial: {scale: RHYTHM_SCALE, height: 6.2 * RHYTHM_SCALE, depth: 2.6 * RHYTHM_SCALE, radius: 10.5 * RHYTHM_SCALE}},
     // 박주찬 〈풀어 읽기 Unravel〉: 떠서 구르는 3×3 글자 큐브 (GLB, 10초 반복).
     //   size 는 모델의 최대 변 길이, at 은 전시 기준점 기준 [오른쪽, 높이, 앞] 위치.
-    4: {piece: {model: 'work-04-unravel.glb', size: 3.4, at: [-3.2, 1.9, 0.5]}},
-    // 박동원 〈소리매듭〉: 작가가 제출한 20초 영상과 같은 영상에서 뽑은 포스터.
-    // 960×540 재생본은 원본 소리를 사용합니다. 제출 원본은 assets/박동원/에 있습니다.
-    10: {poster: 'work-10-soundknot.jpg', video: 'work-10-soundknot.mp4', aspect: 16 / 9, width: 5.2, hear: [16, 6]},
+    4: {readingBeside: true, piece: {model: 'work-04-unravel.glb', size: WORK_SPAN / Math.sqrt(3), at: [0, WORK_SPAN / 2 + 0.8, 0]}},
+    // 박동원 〈소리매듭〉: 투명 포스터와 색·마스크가 위아래로 들어 있는 20초 MP4.
+    10: {poster: SOUNDKNOT_ALPHA + 'soundknot-alpha-poster.png', video: SOUNDKNOT_ALPHA + 'soundknot-alpha.mp4',
+      packedAlphaVideo: true, aspect: 16 / 9, hear: [16, 6], readingBeside: true},
     // 권지영 〈그날의 일몰〉: 해가 걸린 서북쪽 하늘을 등지고 선 노을빛 라이트박스.
     // sky: 영상 초에 맞춘 빛 상자 색 [영상 초, 아래, 가운데, 위] (권지영 제공 · 영상 화면에서 읽은 색).
     //   이 전시 앞에서 영상이 재생되는 동안 전시장 하늘(아래=지평선, 가운데, 위=천정)이 이 색을 따라가고,
     //   영상이 반복되면 하늘도 처음 색부터 다시 반복됩니다.
     //   skyBlack: [어두워지기 시작한 초, 다 밝아진 초]. 마지막 색 → 처음 색 복귀는 영상이 검정인 이 사이에 합니다.
-    2: {poster: 'work-02-sunset.jpg', video: 'work-02-sunset.mp4', width: 3.6,
+    2: {poster: 'work-02-sunset.jpg', video: 'work-02-sunset.mp4', aspect: 3 / 4, readingBeside: true,
       skyBlack: [16.6, 0.5],
       sky: [
         [0.00, '#BDA199', '#9EA1B2', '#7F90AD'],
@@ -54,21 +57,22 @@
         [19.13, '#081A33', '#0F2749', '#142D56']
       ]},
     // 김은진 〈물방울: The Captured Moment〉: 남쪽 호수 한가운데, 물 위에 떠 있는 판.
-    3: {poster: 'work-03-droplet.jpg', video: 'work-03-droplet.mp4', width: 3.6},
+    3: {poster: 'work-03-droplet.jpg', video: 'work-03-droplet.mp4', aspect: 5 / 7},
     // 손예서 〈Coffee Trace〉 no.11 · no.18 · no.20: 투명 배경 세 점을 한 영상으로 묶은 삼면화.
     // 원본은 assets/손예서/ 의 1x1 영상 3개. 고치면 360px씩 x=0·396·792 에 나란히 붙여
-    // work-05-coffee-trace.webm (1152x360, VP9 알파)으로 다시 만듭니다. 디코더는 1개만 씁니다.
+    // 웹 재생본은 색과 마스크를 한 MP4에 넣어 디코더 1개로 합성합니다.
     // 카드가 투명이라 지형 위에서 글자가 묻히지 않게, 카드 모양 그대로 반투명 유리판(glass)을 뒤에 깝니다.
     // cards: 이미지 기준 [왼, 위, 오른, 아래] 비율(0~1), radius: 모서리 반경(월드 단위).
-    5: {poster: 'work-05-coffee-trace.png', video: 'work-05-coffee-trace.webm', aspect: 3.2, width: 10.4, foot: 0.9, labelLift: 4.4, videoFlipX: false,
+    5: {poster: 'work-05-coffee-trace.png', video: 'work-05-coffee-trace-alpha.mp4', packedAlphaVideo: true,
+      aspect: 3.2, foot: 0.9, labelLift: 4.4, videoFlipX: false,
       overlay: {image: '손예서_메인이미지.svg', scale: 1.9, lift: 2.0, opacity: 0.98, square: true},
       glass: {cards: [[0.0093, 0.0297, 0.3027, 0.9688], [0.3530, 0.0297, 0.6465, 0.9688], [0.6968, 0.0297, 0.9902, 0.9688]], radius: 0.11}},
-    7: {poster: 'work-07-ending-poster.png', video: 'work-07-ending.webm', aspect: 16 / 9}
+    7: {poster: 'work-07-ending-poster.png', video: 'work-07-ending-alpha.mp4', packedAlphaVideo: true, aspect: 16 / 9}
   };
 
   const PREVIEW_VIDEO = {
     2:'preview-02-sunset.mp4', 3:'preview-03-droplet.mp4',
-    5:'preview-05-coffee-trace.webm', 7:'preview-07-ending.webm', 10:'preview-10-soundknot.mp4'
+    5:'preview-05-coffee-trace-alpha.mp4', 7:'preview-07-ending-alpha.mp4', 10:SOUNDKNOT_ALPHA + 'soundknot-alpha-preview.mp4'
   };
   const KINDS = ['image', 'clip', 'solid'];
   const LOW = 40;
@@ -98,13 +102,17 @@
       population: entry?.population || null,
       motionScale: entry?.motionScale ?? 1,
       spatial: entry?.spatial || null,
+      bounds: sculpture ? TOWER : kind === 'mob' ? {width: WORK_SPAN, height: 2.2, depth: 9} : null,
+      readingBeside: sculpture || !!entry?.readingBeside,
       yaw: mount.yaw ?? 0,
+      afloat: mount.afloat ?? (mount.y < -0.4),
       kind,
       aspect: entry?.aspect || null,
-      width: entry?.width || null,
+      width: entry?.width ?? (media && entry.aspect ? WORK_SPAN * Math.min(1, entry.aspect) : null),
       foot: entry?.foot ?? null,
       glass: entry?.glass || null,
       videoFlipX: !!entry?.videoFlipX,
+      packedAlphaVideo: !!entry?.packedAlphaVideo,
       live: entry?.live || null,
       hear: entry?.hear || null,
       piece: entry?.piece ? {...entry.piece, model: url(entry.piece.model)} : null,

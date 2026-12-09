@@ -75,6 +75,9 @@
     scene.environment = env;
   });
   skyMap.wrapS = T.RepeatWrapping;
+  // The angular UV wraps at north. Skip mip levels across that discontinuity.
+  skyMap.generateMipmaps = false;
+  skyMap.minFilter = T.LinearFilter;
   // This shader samples display-encoded sky colors directly.
   const sky = new T.Mesh(new T.SphereGeometry(400, 64, 36), new T.ShaderMaterial({
     side:T.BackSide, depthWrite:false, uniforms:{skyMap:{value:skyMap},
@@ -442,11 +445,21 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   const previousAttitude=new T.Quaternion(), airAttitude=new T.Quaternion();
   const followPoint=new T.Vector3();
   const jumpButton=document.querySelector('#jump'), flightButton=document.querySelector('#flight');
+  const mobileLinkButton=document.querySelector('#mobile-work-link'), touchStick=document.querySelector('#touch-stick');
   const flightLabel=document.querySelector('#flight-label'), steerHint=document.querySelector('#steer-hint');
   const travelStatus=document.querySelector('#travel-status');
   let lastUI=0, wasMoving=false;
-  const held = new Set(), pointerKeys = new Map();
+  const held = new Set();
+  const movement = new T.Vector2();
+  let stick = null;
   const keyDir = {ArrowUp:[0,-1],KeyW:[0,-1],ArrowDown:[0,1],KeyS:[0,1],ArrowLeft:[-1,0],KeyA:[-1,0],ArrowRight:[1,0],KeyD:[1,0]};
+  function moveInput(){
+    movement.set(stick?.x||0,stick?.z||0);
+    for(const key of held)if(keyDir[key]){
+      movement.x+=keyDir[key][0];movement.y+=keyDir[key][1];
+    }
+    return movement.clampLength(0,1);
+  }
   const wrap = n => Math.atan2(Math.sin(n),Math.cos(n));
   const ease = (rate,dt) => 1-Math.exp(-rate*dt);
   let ac = null, audible = true;
@@ -949,10 +962,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   function crawlSculpture(dt){
     const rig=window.STUDIO_CLING;
     if(!rig){ releaseCling(); return; }
-    let kx=0,kz=0;
-    for(const key of new Set([...held,...pointerKeys.values()])){
-      if(keyDir[key]){kx+=keyDir[key][0];kz+=keyDir[key][1];}
-    }
+    const {x:kx,y:kz}=moveInput();
     clingUp.set(0,1,0).addScaledVector(clingNormal,-clingNormal.y);
     if(clingUp.lengthSq()<0.04){
       clingUp.set(-Math.sin(orbit.yaw),0,-Math.cos(orbit.yaw));
@@ -978,7 +988,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       const reachNow=.91+.19*Math.cos(2*roll)+.09*Math.cos(roll);
       const lift=(.38*Math.sin(2*roll)+.09*Math.sin(roll))/reachNow;
       const heave=1-(.2+.14*Math.max(0,upward))*T.MathUtils.clamp(lift*2,-1,1);
-      desired.multiplyScalar(2.45*grade*heave);
+      desired.multiplyScalar(2.45*grade*heave*Math.min(1,Math.hypot(kx,kz)));
     }else{
       // Let go and it sags a hand's width down the wall before its grip holds.
       clingIdle+=dt;
@@ -1130,14 +1140,23 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   });
   jumpButton.addEventListener('click',jump);
   flightButton.addEventListener('click',toggleFlight);
+  mobileLinkButton.addEventListener('click',()=>{if(inspecting)openArtistLink(inspecting);});
   document.addEventListener('click',e=>{
     if(e.target?.closest?.('#atlas')) return;
     if(e.detail>0&&e.target?.closest?.('button')) canvas.focus({preventScroll:true});
   });
-  function clearInput(){held.clear(); pointerKeys.clear(); drag=null;}
+  function clearInput(){held.clear();stick=null;touchStick.hidden=true;drag=null;}
   let drag=null, lookFree=false, lookOffset=0;
+  function dismissWorkReading(){
+    inspecting=0;
+    exhibition.focusLabels(0);
+    updateHUD();
+    canvas.focus({preventScroll:true});
+  }
+  canvas.addEventListener('dismiss-work-reading',dismissWorkReading);
   window.addEventListener('keydown',e=>{
     if(e.isComposing||e.key==='Process') return;
+    if(e.key==='Escape'&&inspecting){dismissWorkReading();return;}
     if(e.code==='F5'||((e.ctrlKey||e.metaKey)&&e.code==='KeyR')){
       e.preventDefault();
       returnHome();
@@ -1148,7 +1167,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       exhibition.showMap();
       return;
     }
-    if(e.target?.closest?.('#atlas')) return;
+    if(e.target?.closest?.('#atlas,.work-reading-panel')) return;
     if(e.metaKey||e.ctrlKey||e.altKey||e.target?.closest?.('input,textarea,select,[contenteditable="true"]')) return;
     if(homing){
       if(e.code==='Space'||keyDir[e.code]||e.code==='ShiftLeft'||e.code==='ShiftRight'||e.code==='KeyF') e.preventDefault();
@@ -1170,16 +1189,38 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   window.addEventListener('blur',()=>{paused=true;clearInput();syncTravelAudio(true);});
   window.addEventListener('focus',()=>{paused=false;syncTravelAudio(true);});
   document.addEventListener('visibilitychange',()=>{if (document.hidden) { clearInput(); previews.pause(); exhibition.pause(); } syncTravelAudio(true);});
-  for(const button of document.querySelectorAll('[data-key]')){
-    button.addEventListener('pointerdown',e=>{ e.preventDefault(); button.setPointerCapture(e.pointerId); pointerKeys.set(e.pointerId,button.dataset.key); });
-    for(const event of ['pointerup','pointercancel','lostpointercapture']) button.addEventListener(event,e=>pointerKeys.delete(e.pointerId));
+  const stickRadius=39;
+  function positionStick(x,y,thumbX,thumbY){
+    touchStick.style.setProperty('--stick-x',x+'px');
+    touchStick.style.setProperty('--stick-y',y+'px');
+    touchStick.style.setProperty('--thumb-x',thumbX+'px');
+    touchStick.style.setProperty('--thumb-y',thumbY+'px');
   }
   canvas.addEventListener('pointerdown',e=>{
-    if(drag||e.button!==0) return;
+    if(e.button!==0||cliffFade) return;
+    const rect=canvas.getBoundingClientRect();
+    const isStick=e.pointerType==='touch' && e.clientX<rect.left+rect.width/2;
+    if(isStick?stick:drag) return;
     canvas.focus({preventScroll:true}); canvas.setPointerCapture(e.pointerId);
+    if(isStick){
+      stick={id:e.pointerId,ox:e.clientX,oy:e.clientY,x:0,z:0,moved:false};
+      positionStick(e.clientX-rect.left,e.clientY-rect.top,0,0);
+      touchStick.hidden=false;
+      return;
+    }
     drag={id:e.pointerId,x:e.clientX,y:e.clientY,ox:e.clientX,oy:e.clientY,moved:false};
   });
   canvas.addEventListener('pointermove',e=>{
+    if(stick?.id===e.pointerId){
+      const dx=e.clientX-stick.ox,dy=e.clientY-stick.oy,length=Math.hypot(dx,dy);
+      const scale=length>stickRadius?stickRadius/length:1;
+      stick.moved||=length>5;
+      const strength=length>5?scale/stickRadius:0;
+      stick.x=dx*strength;stick.z=dy*strength;
+      const rect=canvas.getBoundingClientRect();
+      positionStick(stick.ox-rect.left,stick.oy-rect.top,dx*scale,dy*scale);
+      return;
+    }
     if (!drag || drag.id!==e.pointerId) return;
     if(Math.hypot(e.clientX-drag.ox, e.clientY-drag.oy)>5){
       drag.moved=true;
@@ -1194,24 +1235,22 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     }
     drag.x=e.clientX; drag.y=e.clientY;
   });
+  function openArtistLink(id){
+    const raw=window.STUDIO_ARTIST_LINKS?.[id];
+    let url=null;try{const parsed=new URL(raw);if(['https:','http:'].includes(parsed.protocol))url=parsed.href;}catch{}
+    if(url)window.open(url,'_blank','noopener,noreferrer');
+    else{const note=document.querySelector('#artist-link-note');note.textContent='이 작가의 링크는 준비 중입니다.';note.hidden=false;clearTimeout(note.hideTimer);note.hideTimer=setTimeout(()=>note.hidden=true,2500);}
+  }
   for(const name of ['pointerup','pointercancel','lostpointercapture']) canvas.addEventListener(name,e=>{
-    if(drag?.id!==e.pointerId) return;
-    const tap=name==='pointerup' && !drag.moved;
-    const x=e.clientX, y=e.clientY;
-    drag=null;
-    if(tap){
-      const work=previews.press(x, y);
-      if(work?.artistLink){
-        const raw=window.STUDIO_ARTIST_LINKS?.[work.artistLink];
-        let url=null;try{const parsed=new URL(raw);if(['https:','http:'].includes(parsed.protocol))url=parsed.href;}catch{}
-        if(url)window.open(url,'_blank','noopener,noreferrer');
-        else{const note=document.querySelector('#artist-link-note');note.textContent='이 작가의 링크는 준비 중입니다.';note.hidden=false;clearTimeout(note.hideTimer);note.hideTimer=setTimeout(()=>note.hidden=true,2500);}
-        return;
-      }
-      if(work && !cliffFade && !waterExit && mode!=='falling'){
-        travelToWork(work.id);
-      }
-    }
+    const isStick=stick?.id===e.pointerId;
+    const gesture=isStick?stick:drag;
+    if(gesture?.id!==e.pointerId) return;
+    if(isStick){stick=null;touchStick.hidden=true;}
+    else drag=null;
+    if(name!=='pointerup'||gesture.moved||cliffFade) return;
+    const work=previews.press(e.clientX,e.clientY,!isStick&&e.pointerType==='touch'?28:0);
+    if(work?.artistLink)openArtistLink(work.artistLink);
+    else if(work&&!waterExit&&mode!=='falling')travelToWork(work.id);
   });
 
   function pose() {
@@ -1466,6 +1505,11 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     if(!cliffFade) return;
     const rise=780, hold=160, fall=980, t=now-cliffFade.start;
     const fade=u=>{const x=Math.min(1,Math.max(0,u)); return x*x*(3-2*x);};
+    if(t>=rise && !cliffFade.placed){
+      cliffFade.placed=true;
+      if(cliffFade.x==null){reset(); travelStatus.textContent='처음 위치가 보입니다';}
+      else{placeFadeTarget(); travelStatus.textContent='그 전시에 도착했습니다';}
+    }
     if(t>=rise+hold+fall){
       veilMist.style.opacity='0'; veilFill.style.opacity='0';
       veil.hidden=true; cliffFade=null;
@@ -1476,11 +1520,6 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     if(t<rise) cover=fade(t/rise);
     else if(t<rise+hold) cover=1;
     else cover=1-fade((t-rise-hold)/fall);
-    if(t>=rise && !cliffFade.placed){
-      cliffFade.placed=true;
-      if(cliffFade.x==null){reset(); travelStatus.textContent='처음 위치가 보입니다';}
-      else{placeFadeTarget(); travelStatus.textContent='그 전시에 도착했습니다';}
-    }
     veilMist.style.opacity=String(cover);
     veilMist.style.transform='none';
     veilFill.style.opacity=String(cover);
@@ -1506,21 +1545,19 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   }
   function move(dt) {
     if(mode==='falling'){fall(dt);return;}
-    if(arrival&&(held.size||pointerKeys.size)) arrival=null;
-    let x=0,z=0;
-    for(const key of new Set([...held,...pointerKeys.values()])){
-      if(keyDir[key]){x+=keyDir[key][0];z+=keyDir[key][1];}
-    }
+    if(arrival&&(held.size||stick?.moved)) arrival=null;
+    const {x,y:z}=moveInput();
     if(mode==='flying'||mode==='landing'){
       if(cling) releaseCling();
-      fly(dt,Math.sign(x),-Math.sign(z));return;
+      fly(dt,stick?x:Math.sign(x),stick?-z:-Math.sign(z));return;
     }
     desired.set(x,0,z);
     if(desired.lengthSq()>0){
+      const effort=desired.length();
       desired.normalize().applyAxisAngle(up,orbit.yaw);
       if(!cling){
         const uphill=-groundNormal.dot(desired)/groundNormal.y;
-        desired.multiplyScalar(2.60*T.MathUtils.clamp(1-.50*uphill,.70,1.30));
+        desired.multiplyScalar(2.60*effort*T.MathUtils.clamp(1-.50*uphill,.70,1.30));
       }
     }
     if(clingShove){ velocity.add(clingShove); clingShove=null; }
@@ -1634,7 +1671,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   }
   function view(dt,snap=false){
     if(inspecting&&!homing){
-      if(held.size||pointerKeys.size||drag?.moved||mode!=='ground')inspecting=0;
+      if(held.size||stick?.moved||drag?.moved||mode!=='ground')inspecting=0;
       else{
         const frame=previews.viewFor(inspecting,camera.aspect,camera.fov);
         if(frame){
@@ -1707,7 +1744,10 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     sun.position.copy(location).add(lightOffset);sun.target.position.copy(location);
   }
   const lightOffset=new T.Vector3(-5.5,9,-4.8);
-  function updateHUD(){waterExitButton.hidden=!!waterExit || homing || !exhibition.waterAt(location.x,location.z,eight.position.y);}
+  function updateHUD(){
+    waterExitButton.hidden=!!waterExit || homing || !exhibition.waterAt(location.x,location.z,eight.position.y);
+    mobileLinkButton.hidden=!inspecting || !window.STUDIO_ARTIST_LINKS?.[inspecting];
+  }
   function reset(){
     inspecting=0;
     clearInput();location.set(spawn.x,0,spawn.z);velocity.set(0,0,0);orbit.yaw=.20;orbit.pitch=.075;
@@ -1818,10 +1858,13 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     const elapsed=Math.min(Math.max((now-last)*.001,0),.07);last=now;
     const steps=Math.max(1,Math.ceil(elapsed/(1/90)));
     if(mode==='falling' && !cliffFade && now-fallStartedAt>=900) beginCliffFade(now);
+    if(!paused&&!document.hidden&&!cliffFade&&!homing&&!waterExit&&!mobReview?.active&&mode!=='falling'&&exhibition.beyondBoundary(location.x,location.z)){
+      arrival=null;clearInput();beginCliffFade(now);
+    }
     if(!paused&&!document.hidden&&mobReview?.active)mobReview.step(elapsed);
     else if(!paused&&!document.hidden && !cliffFade) for(let i=0;i<steps;i++){
       if(waterExit) stepWaterExit(elapsed/steps); else if(homing) stepHome(elapsed/steps); else move(elapsed/steps);
-    }else if(!paused&&!document.hidden && cliffFade && !cliffFade.placed && cliffFade.x==null) fall(elapsed);
+    }else if(!paused&&!document.hidden && mode==='falling' && cliffFade && !cliffFade.placed && cliffFade.x==null) fall(elapsed);
     syncTravelAudio();
     updateCliffFade(now);
     if(arrival){
@@ -1853,7 +1896,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       }).join('\n');
     }
     if(travelCheck)travelCheck.textContent=`${mode} ${homing?homeStage:'도착'}: ${location.x.toFixed(1)}, ${location.z.toFixed(1)} → ${homeTarget.x.toFixed(1)}, ${homeTarget.z.toFixed(1)} / 경유 ${homeTarget.route?.length||0} / 관람 ${inspecting}`;
-    exhibition.sync(now, location.x, location.z, eight.position.y, camera, held.size>0 || pointerKeys.size>0 || !!drag, document.hidden);
+    exhibition.sync(now, location.x, location.z, eight.position.y, camera, held.size>0 || !!stick || !!drag, document.hidden);
     previews.update(now, elapsed, location, velocity, camera, document.hidden || paused, {x:location.x,z:location.z,height:Math.max(0,eight.position.y-location.y),mode,present:sceneReady&&!cliffFade,vx:velocity.x,vz:velocity.z});
     updateDusk(elapsed);
     mobReview?.update(now,elapsed);

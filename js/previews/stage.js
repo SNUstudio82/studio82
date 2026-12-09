@@ -125,17 +125,21 @@
     function darkFog(group, width, height, centerY, strength) {
       const eye = new T.Vector3();
       const material = new T.ShaderMaterial({
-        transparent: true, depthWrite: false, side: T.BackSide, toneMapped: false,
-        uniforms: {eye: {value: eye}, strength: {value: strength}},
-        vertexShader: `attribute float groundClearance;
+        transparent: true, depthWrite: false, side: T.BackSide, toneMapped: false, fog: true,
+        uniforms: {...T.UniformsUtils.clone(T.UniformsLib.fog), eye: {value: eye}, strength: {value: strength}},
+        vertexShader: `#include <fog_pars_vertex>
+          attribute float groundClearance;
           varying vec3 surface;
           varying float floorFade;
           void main(){
             surface=position;
             floorFade=smoothstep(0.2,2.2,groundClearance);
-            gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
+            vec4 mvPosition=modelViewMatrix*vec4(position,1.0);
+            gl_Position=projectionMatrix*mvPosition;
+            #include <fog_vertex>
           }`,
-        fragmentShader: `uniform vec3 eye;
+        fragmentShader: `#include <fog_pars_fragment>
+          uniform vec3 eye;
           uniform float strength;
           varying vec3 surface;
           varying float floorFade;
@@ -173,9 +177,24 @@
               +1.10*puff(origin,ray,vec3(0.36,-0.24,0.24),vec3(0.39,0.34,0.48))
               +0.85*puff(origin,ray,vec3(0.31,-0.04,-0.45),vec3(0.42,0.29,0.40));
             float edge=1.0-smoothstep(0.72,1.0,dot(closest,closest));
-            float density=mix(0.9,1.4,noise(grainUV*8.2));
+            float density=mix(0.55,1.22,noise(grainUV*8.2));
             float alpha=(1.0-exp(-mass*density))*edge*strength*floorFade;
-            gl_FragColor=vec4(0.0,0.0,0.0,alpha);
+            float core=smoothstep(0.12,1.06,mass*density);
+            vec3 smoke=mix(vec3(0.29,0.31,0.33),vec3(0.042,0.047,0.053),core);
+            #ifdef USE_FOG
+              // Pale haze varies across the cloud, with thicker bands low to the horizon.
+              float band=noise(grainUV*vec2(2.1,5.0)+vec2(1.7,3.4));
+              float low=1.0-smoothstep(-0.55,0.55,closest.y);
+              float depth=max(0.0,vFogDepth)*mix(0.56,0.84,mix(band,low,0.42));
+              #ifdef FOG_EXP2
+                float haze=1.0-exp(-fogDensity*fogDensity*depth*depth);
+              #else
+                float haze=smoothstep(fogNear,fogFar,depth);
+              #endif
+              smoke=mix(smoke,fogColor,haze);
+              alpha*=mix(1.0,0.55,haze);
+            #endif
+            gl_FragColor=vec4(smoke,alpha);
           }`
       });
       const geometry = new T.SphereGeometry(1, 32, 20);

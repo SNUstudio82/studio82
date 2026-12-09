@@ -33,7 +33,7 @@
     4: {readingBeside: true, piece: {model: 'work-04-unravel.glb', size: WORK_SPAN / Math.sqrt(3), at: [0, WORK_SPAN / 2 + 0.8, 0]}},
     // 박동원 〈소리매듭〉: 투명 포스터와 색·마스크가 위아래로 들어 있는 20초 MP4.
     10: {poster: SOUNDKNOT_ALPHA + 'soundknot-alpha-poster.png', video: SOUNDKNOT_ALPHA + 'soundknot-alpha.mp4',
-      packedAlphaVideo: true, aspect: 16 / 9, hear: [16, 6], readingBeside: true, darkFog: 0.86},
+      packedAlphaVideo: true, aspect: 16 / 9, hear: [16, 6], readingBeside: true, darkFog: 0.72},
     // 권지영 〈그날의 일몰〉: 해가 걸린 서북쪽 하늘을 등지고 선 노을빛 라이트박스.
     // sky: 영상 초에 맞춘 빛 상자 색 [영상 초, 아래, 가운데, 위] (권지영 제공 · 영상 화면에서 읽은 색).
     //   이 전시 앞에서 영상이 재생되는 동안 전시장 하늘(아래=지평선, 가운데, 위=천정)이 이 색을 따라가고,

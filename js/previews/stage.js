@@ -22,6 +22,7 @@
     const linkProjection = new T.Vector3();
     let started = false;
     let engaged = null;
+    let mediaFocus = null;
     const players = new Map();
     const frustum = new T.Frustum();
     const workBounds = new T.Sphere();
@@ -45,7 +46,7 @@
         alphaTest: media ? 0.02 : 0,
         toneMapped: !media,
         side: T.DoubleSide,
-        forceSinglePass: !!work.packedAlphaVideo
+        forceSinglePass: work.packedAlphaVideo || work.dropletPaper
       });
     }
 
@@ -74,6 +75,19 @@
         const map = material.map;
         const height = map?.isVideoTexture ? map.image.videoHeight : 0;
         inset.value = height ? 0.5 / height : 0;
+      };
+    }
+
+    function useDropletPaper(material) {
+      const ink = {value: new T.Color(0x14283a)};
+      const mapFragment = T.ShaderChunk.map_fragment.replace('diffuseColor *= sampledDiffuseColor;', `
+        float pencil = dropletPaperAlpha(sampledDiffuseColor.rgb, vMapUv, 0.925, 0.075, 0.36);
+        diffuseColor *= vec4(mix(sampledDiffuseColor.rgb * 0.45, dropletInk, 0.8), min(1.0, pencil * 1.2));`
+      );
+      material.onBeforeCompile = shader => {
+        shader.uniforms.dropletInk = ink;
+        shader.fragmentShader = 'uniform vec3 dropletInk;\n' + root.StudioDropletPaperAlpha + '\n' +
+          shader.fragmentShader.replace('#include <map_fragment>', mapFragment);
       };
     }
 
@@ -277,6 +291,7 @@
         const plateHeight = plateWidth / aspect;
         mesh = new T.Mesh(new T.PlaneGeometry(plateWidth, plateHeight), material);
         if (work.packedAlphaVideo) usePackedVideoAlpha(mesh);
+        if (work.dropletPaper) useDropletPaper(material);
         // Works on the water float high like the lake work (7), clear of their number label.
         foot = work.foot != null ? work.foot : afloat ? 3.05 : 0.45;
         mesh.position.y = plateHeight * 0.5 + foot;
@@ -558,23 +573,29 @@
     function closePlayer(state) {
       if (!state) return;
       const {item, video, texture} = state;
-      item.clipTime = video.currentTime; item.clipIndex = state.clipIndex;
+      if (Number.isFinite(video.duration)) item.clipTime = video.currentTime;
+      item.clipIndex = state.clipIndex;
       video.pause(); video.removeAttribute('src'); video.load();
       if (item.material.map === texture) {
         item.showingVideo = false;
         const asset = item.bound && cache.get(item.bound);
         if (asset?.texture) item.material.map = asset.texture; else resetPlate(item);
-        if (item.work.packedAlphaVideo) item.material.needsUpdate = true;
+        if (item.work.packedAlphaVideo || item.work.dropletPaper) item.material.needsUpdate = true;
       }
       texture.dispose(); players.delete(item.work.id);
     }
     function drivePlayer(item, play, high) {
       let state = players.get(item.work.id);
       if (state?.failed) {
-        item.videoFailed = true; closePlayer(state); return;
+        if (state.high) item.fullVideoFailed = true;
+        else item.previewVideoFailed = true;
+        closePlayer(state); state = null;
       }
-      if (state && high !== state.high && play) { closePlayer(state); state = null; }
-      if (!state && play && started && !item.videoFailed) state = openPlayer(item, high);
+      const hasPreview = !!item.work.previewVideo;
+      const useHigh = !item.fullVideoFailed && (high || !hasPreview || item.previewVideoFailed);
+      if (!useHigh && (!hasPreview || item.previewVideoFailed)) return;
+      if (state && useHigh !== state.high && play) { closePlayer(state); state = null; }
+      if (!state && play && started) state = openPlayer(item, useHigh);
       if (!state) return;
       const video = state.video;
       // Safari may wait for play() before producing loadeddata. Keep the poster until a frame arrives.
@@ -587,14 +608,14 @@
       }
       if (state.ready && item.work.hear) {
         const [far, near] = item.work.hear;
-        const allowed = play && high && window.STUDIO_AUDIBLE !== false && navigator.userActivation?.hasBeenActive !== false;
+        const allowed = play && high && state.high && window.STUDIO_AUDIBLE !== false && navigator.userActivation?.hasBeenActive !== false;
         const gain = allowed ? 1 - T.MathUtils.smoothstep(item.dist, near, far) : 0;
         video.muted = gain <= 0.001; video.volume = Math.min(1, gain);
       }
       if (play && state.framed && item.material.map !== state.texture) {
         item.showingVideo = true;
         item.material.map = state.texture;
-        if (item.work.packedAlphaVideo) item.material.needsUpdate = true;
+        if (item.work.packedAlphaVideo || item.work.dropletPaper) item.material.needsUpdate = true;
         item.material.color.set(0xffffff); item.material.opacity = 1;
       }
     }
@@ -829,7 +850,7 @@
         started = true;
         loads.arm();
       },
-      update(now, dt, location, velocity, camera, hidden, actor) {
+      update(now, dt, location, velocity, camera, hidden, actor, inspecting) {
         if (hidden) {
           for (const state of players.values()) { state.video.pause(); state.wanted = false; }
           for (const item of items) item.live?.instance?.pause();
@@ -860,8 +881,15 @@
           item.visible = inView || now - item.lastVisible < 350;
         }
         if (engaged && engaged.dist > RELEASE) engaged = null;
-        const focus = engaged || nearestItem();
-        const sharp = !!(focus && (focus === engaged || focus.dist < PREPARE ||
+        if (inspecting) {
+          if (mediaFocus?.work.id !== inspecting) mediaFocus = items.find(item => item.work.id === inspecting);
+        } else if (mediaFocus) {
+          // Looking around at the viewing spot should keep the selected work at full quality.
+          const landing = views.get(mediaFocus.work.id)?.frame?.landing;
+          if (!landing || Math.hypot(landing.x - location.x, landing.z - location.z) > 7) mediaFocus = null;
+        }
+        const focus = mediaFocus || engaged || nearestItem();
+        const sharp = !!(focus && (focus === mediaFocus || focus === engaged || focus.dist < PREPARE ||
           (focus.pixels >= SHARP_PIXELS && !focus.work.media?.detailPoster)));
 
         for (const state of players.values()) {
@@ -889,9 +917,13 @@
             (!item.work.media?.video || (item === focus && item.dist < PLAY + 2));
           if (item.work.live) driveLive(item, liveWanted, now);
           const liveReady = liveWanted && item.live?.instance?.ready && !item.live.instance.failed;
+          if (playing && item.work.dropletPaper) {
+            item.mesh.position.y = item.foot + item.mesh.geometry.parameters.height / 2 + Math.sin(now * .0007) * .16;
+            item.mesh.rotation.y = Math.sin(now * .00025) * .12;
+          }
           if (item.work.media?.video) {
             const existing = players.get(item.work.id);
-            const high = item.dist < (existing?.high ? PLAY + 4 : PLAY);
+            const high = item === mediaFocus || item.dist < (existing?.high ? PLAY + 4 : PLAY);
             drivePlayer(item, playing && !liveReady, high);
           }
           if (playing && clipDue && item.work.kind === 'clip') {

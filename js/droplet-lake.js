@@ -10,6 +10,14 @@
   const PREPARE = 8;   // beyond the shore, start buffering the video
   const RELEASE = 22;  // beyond the shore, tear it down again
 
+  // The artist's paper key is shared by the lake sheets and the above-water work.
+  const paperAlpha = `float dropletPaperAlpha(vec3 color, vec2 uv, float paper, float lo, float hi) {
+    float luminance = pow(max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 0.0), 1.0 / 2.2);
+    float graphite = clamp((paper - luminance) / paper, 0.0, 1.0);
+    vec2 edge = min(uv, 1.0 - uv);
+    return smoothstep(lo, hi, graphite) * smoothstep(0.0, 0.035, min(edge.x, edge.y));
+  }`;
+
   function createDropletLake(T, options) {
     const group = options.group;
     const lakeZ = options.lakeZ;
@@ -51,15 +59,12 @@
           varying vec2 vUv;
           uniform sampler2D map; uniform float ready, paper, lo, hi, fade, flip; uniform vec3 ink;
           #include <fog_pars_fragment>
+          ${paperAlpha}
           void main() {
             if (ready < 0.5 || fade < 0.003) discard;
             vec2 uv = vec2(mix(vUv.x, 1.0 - vUv.x, flip), vUv.y);
             vec3 c = texture2D(map, uv).rgb;
-            // Key on the paper as it looks on screen, so the demo's thresholds carry over.
-            float L = pow(max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0), 1.0 / 2.2);
-            float graphite = clamp((paper - L) / paper, 0.0, 1.0);
-            vec2 edge = min(uv, 1.0 - uv);
-            float a = smoothstep(lo, hi, graphite) * smoothstep(0.0, 0.035, min(edge.x, edge.y)) * fade;
+            float a = dropletPaperAlpha(c, uv, paper, lo, hi) * fade;
             if (a < 0.004) discard;
             gl_FragColor = vec4(mix(c * 0.45, ink, 0.8), min(1.0, a * 1.2));
             #include <colorspace_fragment>
@@ -193,4 +198,5 @@
   }
 
   root.createDropletLake = createDropletLake;
+  root.StudioDropletPaperAlpha = paperAlpha;
 })(window);

@@ -556,8 +556,7 @@
         label.position.set(x, top, z);
         label.userData={preview:id,width:layoutWidth,height:textHeight+.12,readingClear:!!clear};
         label.userData.textSides=[frontText,backText];
-        label.userData.readingCopy={columns,width:layoutWidth*pixelsPerUnit,height:(textHeight+.12)*pixelsPerUnit,
-          heading, bio:copy.bio, description:copy.description};
+        label.userData.readingCopy={columns,width:layoutWidth*pixelsPerUnit,height:(textHeight+.12)*pixelsPerUnit,heading};
         const mark=new T.Group(), spin=new T.Group();
         mark.name='artist-link-'+id;mark.userData.artistLink=id;
         // Place the link directly below the title and artist name.

@@ -14,13 +14,12 @@
     status.textContent = '이 들판은 WebGL을 사용해요. 하드웨어 가속을 켠 브라우저에서 열어주세요.';
     return;
   }
-  // Resolution is the biggest GPU cost here. Start a little under the screen's
-  // density and let the loop below lower or raise it to hold the frame rate.
-  // Capped at 1.5 (a 2x laptop screen draws 44% fewer pixels than at 2) and starting at
-  // 1.25; it only climbs back once frames show room to spare.
-  const pixelCeiling = Math.min(window.devicePixelRatio || 1, 1.5);
-  const pixelFloor = Math.min(pixelCeiling, 0.7);
-  let pixelRatio = Math.min(pixelCeiling, 1.25);
+  const touchControls = window.matchMedia('(pointer: coarse)');
+  const mobileQuality = touchControls.matches;
+  // Touch screens keep at least one rendered pixel per CSS pixel at normal device density.
+  const pixelCeiling = Math.min(window.devicePixelRatio || 1, mobileQuality ? 1.75 : 1.5);
+  const pixelFloor = Math.min(pixelCeiling, mobileQuality ? 1 : 0.7);
+  let pixelRatio = Math.min(pixelCeiling, mobileQuality ? 1.35 : 1.25);
   renderer.setPixelRatio(pixelRatio);
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
@@ -1132,7 +1131,6 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   }
   const helpButton=document.querySelector('#help'), helpPanel=document.querySelector('#help-panel');
   const audioToolbar=audioButton.parentElement;
-  const touchControls=window.matchMedia('(pointer: coarse)');
   function placeAudioButton(){
     if(touchControls.matches) helpPanel.append(audioButton);
     else audioToolbar.prepend(audioButton);
@@ -1164,7 +1162,6 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     updateHUD();
     canvas.focus({preventScroll:true});
   }
-  canvas.addEventListener('dismiss-work-reading',dismissWorkReading);
   window.addEventListener('keydown',e=>{
     if(e.isComposing||e.key==='Process') return;
     if(e.key==='Escape'&&!helpPanel.hidden){setHelpOpen(false);helpButton.focus({preventScroll:true});return;}
@@ -1179,7 +1176,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       exhibition.showMap();
       return;
     }
-    if(e.target?.closest?.('#atlas,.work-reading-panel')) return;
+    if(e.target?.closest?.('#atlas')) return;
     if(e.metaKey||e.ctrlKey||e.altKey||e.target?.closest?.('input,textarea,select,[contenteditable="true"]')) return;
     if(homing){
       if(e.code==='Space'||keyDir[e.code]||e.code==='ShiftLeft'||e.code==='ShiftRight'||e.code==='KeyF') e.preventDefault();
@@ -1856,16 +1853,16 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     const median=frameLog[frameLog.length>>1];
     frameLog.length=0; tuneAt=now+1000;
     let next=pixelRatio;
-    // Step down as soon as frames run past one 60 Hz frame (18 ms), not only below 48 fps.
-    if(median>18){
-      next=Math.max(pixelFloor,pixelRatio*(median>28?.8:.9));
+    // A steady 30 fps on mobile should leave the screen sharp.
+    if(median>(mobileQuality?38:18)){
+      next=Math.max(pixelFloor,pixelRatio*(median>(mobileQuality?50:28)?.8:.9));
       slowRatio=pixelRatio; slowUntil=now+30000; settledAt=now;
-    }else if(median<17.6&&now-settledAt>6000&&pixelRatio<pixelCeiling){
+    }else if(median<(mobileQuality?34.5:17.6)&&now-settledAt>6000&&pixelRatio<pixelCeiling){
       const cap=now<slowUntil?slowRatio-.1:pixelCeiling;
-      if(pixelRatio+.1<=cap+1e-6){next=pixelRatio+.1; settledAt=now;}
+      if(cap>pixelRatio){next=Math.min(pixelRatio+.1,cap); settledAt=now;}
     }
-    next=Math.round(Math.min(pixelCeiling,next)*20)/20;
-    if(Math.abs(next-pixelRatio)>=.05){pixelRatio=next; renderer.setPixelRatio(pixelRatio);}
+    next=Math.min(pixelCeiling,Math.round(next*20)/20);
+    if(next!==pixelRatio){pixelRatio=next; renderer.setPixelRatio(pixelRatio);}
   }
   renderer.setAnimationLoop(now=>{
     tunePixels(now, now-last);
@@ -1911,7 +1908,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     }
     if(travelCheck)travelCheck.textContent=`${mode} ${homing?homeStage:'도착'}: ${location.x.toFixed(1)}, ${location.z.toFixed(1)} → ${homeTarget.x.toFixed(1)}, ${homeTarget.z.toFixed(1)} / 경유 ${homeTarget.route?.length||0} / 관람 ${inspecting}`;
     exhibition.sync(now, location.x, location.z, eight.position.y, camera, held.size>0 || !!stick || !!drag, document.hidden);
-    previews.update(now, elapsed, location, velocity, camera, document.hidden || paused, {x:location.x,z:location.z,height:Math.max(0,eight.position.y-location.y),mode,present:sceneReady&&!cliffFade,vx:velocity.x,vz:velocity.z});
+    previews.update(now, elapsed, location, velocity, camera, document.hidden || paused, {x:location.x,z:location.z,height:Math.max(0,eight.position.y-location.y),mode,present:sceneReady&&!cliffFade,vx:velocity.x,vz:velocity.z}, inspecting);
     updateDusk(elapsed);
     mobReview?.update(now,elapsed);
     if(sceneReady){

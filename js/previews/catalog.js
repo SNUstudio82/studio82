@@ -56,8 +56,8 @@
         [16.15, '#081A33', '#0F2749', '#142D56'],
         [19.13, '#081A33', '#0F2749', '#142D56']
       ]},
-    // 김은진 〈물방울: The Captured Moment〉: 남쪽 호수 한가운데, 물 위에 떠 있는 판.
-    3: {poster: 'work-03-droplet.jpg', video: 'work-03-droplet.mp4', aspect: 5 / 7},
+    // 김은진 〈물방울: The Captured Moment〉: 수중 작업과 같은 연필선이 수면 위에 떠 있다.
+    3: {poster: 'work-03-droplet.jpg', video: 'work-03-droplet-3d.mp4', aspect: 3 / 4, dropletPaper: true},
     // 손예서 〈Coffee Trace〉 no.11 · no.18 · no.20: 투명 배경 세 점을 한 영상으로 묶은 삼면화.
     // 원본은 assets/손예서/ 의 1x1 영상 3개. 고치면 360px씩 x=0·396·792 에 나란히 붙여
     // 웹 재생본은 색과 마스크를 한 MP4에 넣어 디코더 1개로 합성합니다.
@@ -114,6 +114,7 @@
       darkFog: entry?.darkFog ?? 0,
       videoFlipX: !!entry?.videoFlipX,
       packedAlphaVideo: !!entry?.packedAlphaVideo,
+      dropletPaper: !!entry?.dropletPaper,
       live: entry?.live || null,
       hear: entry?.hear || null,
       piece: entry?.piece ? {...entry.piece, model: url(entry.piece.model)} : null,

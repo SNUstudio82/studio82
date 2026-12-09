@@ -13,6 +13,7 @@ svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-linecap:round;st
 .help-panel p{display:flex;justify-content:space-between;gap:32px;margin:0;padding:9px 2px;border-top:1px solid #26333459;font-size:14px;font-weight:550;letter-spacing:calc(-.04em - .1px);line-height:calc(1em + .4pt);white-space:nowrap}
 .help-panel p:first-child{border-top:0}
 .help-panel p span:last-child{font-weight:500;opacity:.62}
+.audio-label,.action-icon{display:none}
 #status{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center;pointer-events:none}#status[hidden]{display:none}#status .load-mark{margin:0;font-size:clamp(22px,2.4vw,36px);font-weight:700;letter-spacing:calc(-.08em - .1px);line-height:calc(1em + .4pt)}#status .load-note{margin:12px 0 0;font-size:13px;font-weight:500;letter-spacing:calc(.16em - .1px);line-height:calc(1em + .4pt);opacity:.62}
 @media(pointer:coarse){.position{gap:8px}}
 @media(max-width:540px){header{top:max(19px,env(safe-area-inset-top))}footer{bottom:max(16px,env(safe-area-inset-bottom))}:root{--round:35px}.position{gap:5px}}
@@ -95,18 +96,17 @@ footer .dock{position:fixed;right:max(2px,env(safe-area-inset-right));bottom:max
 #work-text-layer{position:absolute;inset:0;overflow:hidden;pointer-events:none}
 #work-text-layer[hidden]{display:none}
 .work-vector-text{position:absolute;left:0;top:0;transform-origin:0 0;overflow:visible;pointer-events:none;stroke:none;fill:#000;text-shadow:none}
-.work-vector-text text{font-family:Pretendard,"Apple SD Gothic Neo",sans-serif;letter-spacing:-.1px;fill:#000;stroke:#f7f8f1e8;stroke-width:2;stroke-linejoin:round;paint-order:stroke;text-anchor:start}
-.work-reading-panel{position:absolute;top:max(218px,calc(env(safe-area-inset-top) + 202px));right:max(12px,env(safe-area-inset-right));bottom:max(72px,env(safe-area-inset-bottom));left:max(12px,env(safe-area-inset-left));padding:clamp(16px,4.6vw,28px);overflow:auto;overscroll-behavior:contain;touch-action:pan-y;pointer-events:auto;color:#171e20;background:#f5f6f0f5;border:1px solid #ffffffbb;border-radius:8px;font-size:clamp(16px,4.2vw,22px);line-height:1.55}
-.work-reading-heading,.work-reading-info{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.work-vector-text text{font-family:Pretendard,"Apple SD Gothic Neo",sans-serif;letter-spacing:-.1px;fill:#000;stroke:none;text-anchor:start}
+.work-reading-panel{position:absolute;top:max(218px,calc(env(safe-area-inset-top) + 202px));right:max(12px,env(safe-area-inset-right));bottom:max(72px,env(safe-area-inset-bottom));left:max(12px,env(safe-area-inset-left));padding:clamp(16px,4.6vw,28px);overflow:auto;overscroll-behavior:contain;touch-action:pan-y;pointer-events:auto;color:#000;background:#f5f6f0f5;border:1px solid #ffffffbb;border-radius:8px;font-size:clamp(16px,4.2vw,22px);line-height:1.55}
+.work-reading-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .work-reading-title{margin:0;font-size:clamp(21px,5vw,30px);font-weight:700;line-height:1.25;overflow-wrap:anywhere}
 .work-reading-close,.work-reading-link{display:inline-flex;align-items:center;min-height:44px;padding:0 8px;color:inherit;font:500 14px Pretendard,sans-serif;white-space:nowrap}
 .work-reading-close{border:1px solid #24303640;border-radius:5px;background:transparent;cursor:pointer}
-.work-reading-medium{font-size:.88em}
 .work-reading-panel p{margin:0}
-.work-reading-info{align-items:center;margin:.3em 0 .65em}
+.work-reading-link{margin:.3em 0 .65em}
 .work-reading-panel .work-reading-bio{margin-bottom:.85em}
 .work-reading-bio,.work-reading-description{white-space:pre-line;overflow-wrap:anywhere}
-#work-text-layer.is-reading-panel ~ footer .atlas{position:fixed;top:max(62px,calc(env(safe-area-inset-top) + 48px));right:max(var(--pad),env(safe-area-inset-right));--map:clamp(132px,37vw,152px);transform:none}
+#work-text-layer.is-reading-panel ~ footer .atlas{position:fixed;top:max(62px,calc(env(safe-area-inset-top) + 48px));right:max(var(--map-inset,var(--pad)),env(safe-area-inset-right));--map:clamp(132px,37vw,152px);transform:none}
 #work-text-layer.is-reading-panel ~ footer .atlas-panel{top:0;bottom:auto}
 #work-text-layer.is-reading-panel ~ footer #mobile-work-link{display:none}
 
@@ -116,10 +116,17 @@ footer .dock{position:fixed;right:max(2px,env(safe-area-inset-right));bottom:max
 @media(pointer:coarse){
   .help-panel .desktop-hint{display:none}
   .mobile-hint{display:inline}
-  .atlas{position:fixed;top:max(70px,calc(env(safe-area-inset-top) + 54px));right:max(var(--pad),env(safe-area-inset-right));width:var(--map);transform:none;--map:clamp(132px,37vw,172px)}
+  .toolbar #audio{display:none}
+  .help-panel #audio{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;margin-top:4px;padding:0 2px;border:0;border-top:1px solid #ffffff55;background:transparent;color:inherit;font:inherit;font-size:14px;text-shadow:inherit;pointer-events:auto;cursor:pointer;touch-action:manipulation}
+  .help-panel #audio svg{width:20px;height:20px}
+  .help-panel .audio-label{display:inline}
+  .atlas{position:fixed;top:max(70px,calc(env(safe-area-inset-top) + 54px));right:max(var(--map-inset),env(safe-area-inset-right));width:var(--map);transform:none;--map:clamp(132px,37vw,172px);--map-inset:2px}
   .atlas-panel{top:0;bottom:auto}
   footer .actions{position:fixed;right:max(var(--pad),env(safe-area-inset-right));bottom:max(22px,env(safe-area-inset-bottom));align-items:stretch;gap:6px}
   footer .actions button{min-width:58px;min-height:46px;touch-action:manipulation}
+  .actions .action-icon{display:block;width:24px;height:24px;filter:drop-shadow(0 1px 2px #0009)}
+  .actions .action-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #flight:not([data-landing-action]) .landing-icon,#flight[data-landing-action] .takeoff-icon{display:none}
   #mobile-work-link:not([hidden]){display:flex;min-width:80px;min-height:48px}
   .work-reading-panel{bottom:max(124px,calc(env(safe-area-inset-bottom) + 114px))}
   #artist-link-note{right:max(var(--pad),env(safe-area-inset-right));left:auto;bottom:max(180px,calc(env(safe-area-inset-bottom) + 160px))}

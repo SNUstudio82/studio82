@@ -3,6 +3,7 @@
   const canvas = document.querySelector('#scene');
   const status = document.querySelector('#status');
   const audioButton = document.querySelector('#audio');
+  const audioLabel = audioButton.querySelector('.audio-label');
   const fullButton = document.querySelector('#full');
   const asset = name => window.studioAssets?.[name] || './assets/' + name;
   const T = window.THREE;
@@ -795,6 +796,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       syncTravelAudio(true);
       audioButton.setAttribute('aria-pressed',String(audible));
       audioButton.title=audible?'소리 끄기':'소리 켜기'; audioButton.setAttribute('aria-label',audioButton.title);
+      audioLabel.textContent=audioButton.title;
       if(audible) knock(1,-1);
     } catch { audioButton.title='이 브라우저에서는 소리를 재생할 수 없어요'; }
   });
@@ -816,6 +818,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     const inFlight=mode==='flying'||mode==='landing';
     jumpButton.disabled=mode!=='ground';
     flightLabel.textContent=mode==='flying'?'착륙':mode==='landing'?'다시 이륙':'이륙';
+    flightButton.toggleAttribute('data-landing-action',mode==='flying');
     steerHint.textContent=inFlight?'↑↓ 고도 · ←→ 선회':'이동';
     travelStatus.textContent=mode==='flying'?'비행 중. 위아래로 고도를 조절하고, 화면을 좌우로 끌어 둘러봅니다.':
       mode==='landing'?'착륙 중':mode==='falling'?'절벽에서 떨어져 곧 돌아옵니다.':mode==='jumping'?'점프':'지상';
@@ -1128,21 +1131,28 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     setMode('flying');
   }
   const helpButton=document.querySelector('#help'), helpPanel=document.querySelector('#help-panel');
-  helpButton.addEventListener('click',()=>{
-    const open=helpPanel.hidden;
+  const audioToolbar=audioButton.parentElement;
+  const touchControls=window.matchMedia('(pointer: coarse)');
+  function placeAudioButton(){
+    if(touchControls.matches) helpPanel.append(audioButton);
+    else audioToolbar.prepend(audioButton);
+  }
+  placeAudioButton();
+  touchControls.addEventListener('change',placeAudioButton);
+  function setHelpOpen(open){
     helpPanel.hidden=!open;
     helpButton.setAttribute('aria-expanded',String(open));
-  });
+  }
+  helpButton.addEventListener('click',()=>setHelpOpen(helpPanel.hidden));
   document.addEventListener('pointerdown',e=>{
     if(helpPanel.hidden||e.target.closest('#help')||e.target.closest('#help-panel')) return;
-    helpPanel.hidden=true;
-    helpButton.setAttribute('aria-expanded','false');
+    setHelpOpen(false);
   });
   jumpButton.addEventListener('click',jump);
   flightButton.addEventListener('click',toggleFlight);
   mobileLinkButton.addEventListener('click',()=>{if(inspecting)openArtistLink(inspecting);});
   document.addEventListener('click',e=>{
-    if(e.target?.closest?.('#atlas')) return;
+    if(e.target?.closest?.('#atlas,#help,#help-panel')) return;
     if(e.detail>0&&e.target?.closest?.('button')) canvas.focus({preventScroll:true});
   });
   function clearInput(){held.clear();stick=null;touchStick.hidden=true;drag=null;}
@@ -1156,6 +1166,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   canvas.addEventListener('dismiss-work-reading',dismissWorkReading);
   window.addEventListener('keydown',e=>{
     if(e.isComposing||e.key==='Process') return;
+    if(e.key==='Escape'&&!helpPanel.hidden){setHelpOpen(false);helpButton.focus({preventScroll:true});return;}
     if(e.key==='Escape'&&inspecting){dismissWorkReading();return;}
     if(e.code==='F5'||((e.ctrlKey||e.metaKey)&&e.code==='KeyR')){
       e.preventDefault();

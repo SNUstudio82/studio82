@@ -38,7 +38,7 @@
     }
 
     function readingPanel(label) {
-      const {heading, media, bio, description} = label.userData.readingCopy;
+      const {heading, bio, description} = label.userData.readingCopy;
       const make = (tag, className, text) => {
         const node = document.createElement(tag);
         node.className = className;
@@ -54,15 +54,13 @@
       close.setAttribute('aria-label', '작품 설명 닫기');
       close.addEventListener('click', () => canvas.dispatchEvent(new Event('dismiss-work-reading')));
       top.append(make('h2', 'work-reading-title', heading), close);
-      const info = make('div', 'work-reading-info');
-      info.append(make('p', 'work-reading-medium', media));
+      panel.append(top);
       const url = root.STUDIO_ARTIST_LINKS?.[label.userData.preview];
       if (/^https?:\/\//i.test(url || '')) {
         const link = make('a', 'work-reading-link', '작품 링크');
         link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
-        info.append(link);
+        panel.append(link);
       }
-      panel.append(top, info);
       if (bio) panel.append(make('p', 'work-reading-bio', bio));
       if (description) panel.append(make('p', 'work-reading-description', description));
       return panel;

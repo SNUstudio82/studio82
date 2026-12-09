@@ -17,10 +17,11 @@
   const AREA_SCALE = 2.25;
   const LAND = 0.46 * Math.sqrt(AREA_SCALE);
   const WIDTH_SCALE = 1.25;
+  const LENGTH_SCALE = 1.25;
   const LAKE_DEPTH_SCALE = 1.5;
   // Eleven works, numbered 1–12 with 8 reserved for the visitor.
   const SITES = [[0,-124],[-58,-96],[0,-58],[58,-96],[-40,-14],[40,-14],[0,57],[-66,52],[66,52],[-65,81],[61,91],[-8,128]]
-    .map(([x,z]) => [x * WIDTH_SCALE,z]);
+    .map(([x,z]) => [x * WIDTH_SCALE, z * LENGTH_SCALE]);
 
   function smooth(e0, e1, x) {
     const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
@@ -54,11 +55,12 @@
       return 1 - smoother((d - EIGHT.radius) / EIGHT.slope);
     }
 
-    const zMin = -134, zMax = 141, rows = 320, cols = 164, rowH = (zMax - zMin) / rows;
-    const lakes = [{z: -58, r: 35}, {z: 57, r: 41}];
+    const zMin = -134 * LENGTH_SCALE, zMax = 141 * LENGTH_SCALE, rows = 320, cols = 164, rowH = (zMax - zMin) / rows;
+    const lakes = [{z: -58 * LENGTH_SCALE, r: 35}, {z: 57 * LENGTH_SCALE, r: 41}];
     const waterLevel = -1;
     const mix = T.MathUtils.lerp, clamp = T.MathUtils.clamp;
-    function edges(z) {
+    function edges(localZ) {
+      const z = localZ / LENGTH_SCALE;
       const a = Math.sqrt(Math.max(0, 76 * 76 - (z + 58) ** 2));
       const b = Math.sqrt(Math.max(0, 84 * 84 - (z - 57) ** 2));
       const width = Math.max(0.08, Math.max(a, b) + Math.max(10 - Math.abs(a - b), 0) ** 2 / 40);
@@ -508,15 +510,12 @@
         const copy = workCopy[id] || sampleCopy;
         const heading=[copy.title,copy.artist].filter(Boolean).join(', ');
         const infoWidth=Math.max(390,Math.ceil(measure.measureText(heading).width)+4);
-        const media=copy.medium?.trim()||'단채널 비디오, 실시간 반응';
-        const mediaBlock=textBlock(media,infoWidth);
-        const linkY=lineHeight+mediaBlock.contentHeight+lineHeight*.5;
+        const linkY=lineHeight;
         const bioY=linkY+bodySize+lineHeight*.65;
         const descriptionX=132+infoWidth+82;
         const columns = [
           {x:0,y:0,block:textBlock(String(id),104,72)},
           {x:132,y:0,block:textBlock(heading,infoWidth,bodySize,700)},
-          {x:132,y:lineHeight,block:mediaBlock},
           {x:132,y:bioY,block:textBlock(copy.bio||'',Math.min(infoWidth,450))},
           {x:descriptionX,y:0,block:textBlock(copy.description||'',600)}
         ];
@@ -529,7 +528,7 @@
         front.add(frontText);
         back.add(backText);
         back.rotation.y = Math.PI;
-        // Both sides read number → title/artist/media/link → description.
+        // Both sides read from the number to the artist information and then the description.
         const layoutWidth = (descriptionX+600) / pixelsPerUnit;
         back.position.x = layoutWidth;
         for (const {x,y,block} of columns) {
@@ -558,10 +557,10 @@
         label.userData={preview:id,width:layoutWidth,height:textHeight+.12,readingClear:!!clear};
         label.userData.textSides=[frontText,backText];
         label.userData.readingCopy={columns,width:layoutWidth*pixelsPerUnit,height:(textHeight+.12)*pixelsPerUnit,
-          heading, media, bio:copy.bio, description:copy.description};
+          heading, bio:copy.bio, description:copy.description};
         const mark=new T.Group(), spin=new T.Group();
         mark.name='artist-link-'+id;mark.userData.artistLink=id;
-        // Follow the media line, aligned with the title and artist name.
+        // Place the link directly below the title and artist name.
         mark.position.set(132/pixelsPerUnit+linkSize/2,-(linkY+bodySize/2)/pixelsPerUnit,.04);
         spin.add(chain.clone());mark.add(spin);
         // The stationary hit target remains easy to click as the printed symbol turns.
@@ -615,12 +614,11 @@
     let introUntil = 0, idleUntil = 0, open = false, lastDraw = -Infinity, skipPaint = true;
     let wasEngaged = false, moving = false, onLand = false;
     const holdMs = 5000;
-    const touchMap = window.matchMedia?.('(pointer: coarse)');
     const latest = {x: 0, z: 0, dirX: 0, dirZ: -1};
     const heading = new T.Vector3();
 
     function stayOpen(now) {
-      return !!touchMap?.matches || moving || now < introUntil || now < idleUntil;
+      return moving || now < introUntil || now < idleUntil;
     }
     function setOpen(next, now) {
       if (open === next) {
@@ -875,7 +873,7 @@
     const rootEl = document.querySelector('#atlas');
     const NS = 'http://www.w3.org/2000/svg';
     const view = 180;
-    const baseExtent = 151;
+    const baseExtent = Math.ceil(Math.max(-opts.zMin, opts.zMax)) + 10;
     const el = (name, attrs, parent) => {
       const node = document.createElementNS(NS, name);
       for (const key of Object.keys(attrs)) node.setAttribute(key, attrs[key]);
@@ -894,16 +892,15 @@
     const layer = el('g', {class: 'map-layer'}, svg);
     const group = el('g', {}, layer);
     const base = el('g', {filter: 'url(#atlas-lift)'}, group);
-    const contour = [];
-    for (let z = opts.zMin; z <= opts.zMax; z += 1) {
+    const rightCoast = [], leftCoast = [];
+    const coastSteps = Math.ceil(opts.zMax - opts.zMin);
+    for (let i = 0; i <= coastSteps; i++) {
+      const z = opts.zMin + (opts.zMax - opts.zMin) * i / coastSteps;
       const e = opts.edges(z);
-      contour.push([e[1], z]);
+      rightCoast.push([e[1], z]);
+      leftCoast.push([e[0], z]);
     }
-    for (let z = opts.zMax; z >= opts.zMin; z -= 1) {
-      const e = opts.edges(z);
-      contour.push([e[0], z]);
-    }
-    el('path', {class: 'island', d: pathOf(contour)}, base);
+    el('path', {class: 'island', d: pathOf(rightCoast.concat(leftCoast.reverse()))}, base);
     for (const lake of opts.lakes) {
       const ring = [];
       for (let i = 0; i < 96; i++) {

@@ -14,7 +14,7 @@
 <header>
   <h1 class="identity"><button type="button" id="home-title" title="처음 위치로" aria-label="Studio 82, 처음 위치로">Studio 82</button></h1>
   <div class="toolbar">
-    <button id="audio" title="소리 끄기" aria-label="소리 끄기" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="mute" d="m17 10 4 4m0-4-4 4"/><g class="waves"><path d="M16 8.5a5 5 0 0 1 0 7m2.5-9.5a8.5 8.5 0 0 1 0 12"/></g></svg></button>
+    <button id="audio" type="button" title="소리 끄기" aria-label="소리 끄기" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="mute" d="m17 10 4 4m0-4-4 4"/><g class="waves"><path d="M16 8.5a5 5 0 0 1 0 7m2.5-9.5a8.5 8.5 0 0 1 0 12"/></g></svg><span class="audio-label">소리 끄기</span></button>
     <button id="full" title="전체 화면" aria-label="전체 화면"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
   </div>
 </header>
@@ -22,6 +22,7 @@
 <footer>
   <div class="controls">
   <div class="help">
+    <button type="button" id="help" aria-expanded="false" aria-controls="help-panel" aria-label="조작 안내" title="조작 안내">?</button>
     <div id="help-panel" class="help-panel" hidden>
       <p><span id="steer-hint">이동</span><span class="desktop-hint">방향키 · WASD</span><span class="mobile-hint">왼쪽 화면을 밀기</span></p>
       <p><span>시점</span><span class="desktop-hint">드래그</span><span class="mobile-hint">오른쪽 화면을 끌기</span></p>
@@ -29,12 +30,20 @@
       <p class="desktop-hint"><span>이륙</span><span>Shift</span></p>
       <p class="desktop-hint"><span>지도</span><span>M</span></p>
     </div>
-    <button type="button" id="help" aria-expanded="false" aria-controls="help-panel" aria-label="조작 안내" title="조작 안내">?</button>
   </div>
   <div class="actions">
     <button id="mobile-work-link" type="button" hidden>작품 링크</button>
-    <button id="jump" type="button" aria-keyshortcuts="Space"><kbd>Space</kbd> <span class="action-label">점프</span></button>
-    <button id="flight" type="button" aria-keyshortcuts="Shift F"><kbd>Shift</kbd> <span id="flight-label" class="action-label">이륙</span></button>
+    <button id="jump" type="button" aria-keyshortcuts="Space">
+      <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M5 16c2.2-5.6 5.1-8.5 8.1-8.5 2.6 0 4.9 2 5.9 5.5m-4-1.4 4 1.4 1.4-4"/></svg>
+      <kbd>Space</kbd> <span class="action-label">점프</span>
+    </button>
+    <button id="flight" type="button" aria-keyshortcuts="Shift F">
+      <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path class="takeoff-icon" d="M3 9.5 21 3l-6.5 18-3.6-8.1L3 9.5Zm7.9 3.4L21 3M3.5 20.5l3.8-3.8"/>
+        <path class="landing-icon" d="M3 4.5 21 13l-7.1 1.9L10 21 3 4.5Zm10.9 10.4L3 4.5m13 16h5"/>
+      </svg>
+      <kbd>Shift</kbd> <span id="flight-label" class="action-label">이륙</span>
+    </button>
   </div>
   </div>
   <span id="travel-status" class="sr-only" role="status"></span>

@@ -126,8 +126,9 @@ footer .dock{position:fixed;right:max(2px,env(safe-area-inset-right));bottom:max
   .help-panel .audio-label{display:inline}
   .atlas{position:fixed;top:var(--map-top);right:max(var(--map-inset),env(safe-area-inset-right));width:var(--map);transform:none;--map:clamp(132px,37vw,172px);--map-inset:2px;--map-top:max(42px,calc(env(safe-area-inset-top) + 26px))}
   .atlas-panel{top:0;bottom:auto}
-  footer .actions{position:fixed;right:max(var(--pad),env(safe-area-inset-right));bottom:max(22px,env(safe-area-inset-bottom));align-items:stretch;gap:6px}
-  footer .actions button{min-width:58px;min-height:46px;touch-action:manipulation}
+  footer .actions{position:fixed;right:max(var(--pad),env(safe-area-inset-right));bottom:max(22px,env(safe-area-inset-bottom));align-items:flex-end;gap:6px}
+  footer .actions button{touch-action:manipulation}
+  footer .actions :is(#jump,#flight){display:grid;place-items:center;width:46px;height:46px;min-width:46px;padding:0;border-color:#ffffff80;border-radius:50%;box-shadow:0 1px 5px #0002}
   .actions .action-icon{display:block;width:24px;height:24px;filter:drop-shadow(0 1px 2px #0009)}
   .actions .action-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   #flight:not([data-landing-action]) .landing-icon,#flight[data-landing-action] .takeoff-icon{display:none}

@@ -129,18 +129,15 @@
         uniforms: {eye: {value: eye}, strength: {value: strength}},
         vertexShader: `attribute float groundClearance;
           varying vec3 surface;
-          varying float distanceFade;
           varying float floorFade;
           void main(){
             surface=position;
-            distanceFade=1.0-smoothstep(28.0,56.0,length(modelViewMatrix[3].xyz));
             floorFade=smoothstep(0.2,2.2,groundClearance);
             gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
           }`,
         fragmentShader: `uniform vec3 eye;
           uniform float strength;
           varying vec3 surface;
-          varying float distanceFade;
           varying float floorFade;
           float grain(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
           float noise(vec2 p){
@@ -149,26 +146,43 @@
             return mix(mix(grain(cell),grain(cell+vec2(1.0,0.0)),f.x),
               mix(grain(cell+vec2(0.0,1.0)),grain(cell+vec2(1.0)),f.x),f.y);
           }
+          float puff(vec3 origin,vec3 ray,vec3 center,vec3 size){
+            vec3 offset=(origin-center)/size;
+            vec3 direction=ray/size;
+            float rate=dot(direction,direction);
+            float along=-dot(offset,direction)/rate;
+            vec3 nearest=offset+direction*along;
+            float radiusSquared=dot(nearest,nearest);
+            float halfSpan=sqrt(max(0.0,1.0-radiusSquared)/rate);
+            float span=max(0.0,along+halfSpan)-max(0.0,along-halfSpan);
+            return span*(1.0-smoothstep(0.0,1.0,radiusSquared));
+          }
           void main(){
-            // Intersect the view ray with the unit volume in local coordinates.
             vec3 ray=normalize(surface-eye);
-            float nearCenter=-dot(eye,ray);
-            vec3 closest=eye+ray*nearCenter;
-            float radiusSquared=dot(closest,closest);
-            float halfSpan=sqrt(max(0.0,1.0-radiusSquared));
-            float span=max(0.0,nearCenter+halfSpan)-max(0.0,nearCenter-halfSpan);
-            float edge=1.0-smoothstep(0.20,1.0,radiusSquared);
-            vec2 drift=closest.xy+closest.z*vec2(0.5,0.35);
-            float density=mix(0.78,1.38,noise(drift*3.6));
-            float alpha=(1.0-exp(-span*density))*edge*strength*distanceFade*floorFade;
+            vec3 closest=eye-ray*dot(eye,ray);
+            vec2 grainUV=closest.xy+closest.z*vec2(0.55,0.31);
+            vec2 warp=vec2(noise(grainUV*4.8),noise(grainUV.yx*5.1+vec2(2.7,6.2)))-0.5;
+            vec3 origin=eye+vec3(warp*0.18,0.0);
+            // Offset the lobes in depth as well as height so the clumps change with the view.
+            float mass=1.05*puff(origin,ray,vec3(0.01,0.055,-0.01),vec3(0.38,0.43,0.39))
+              +1.25*puff(origin,ray,vec3(-0.56,-0.12,0.08),vec3(0.34,0.29,0.46))
+              +1.40*puff(origin,ray,vec3(-0.29,0.20,0.27),vec3(0.36,0.40,0.44))
+              +1.10*puff(origin,ray,vec3(-0.14,-0.24,-0.24),vec3(0.43,0.32,0.56))
+              +1.60*puff(origin,ray,vec3(0.10,0.43,-0.08),vec3(0.36,0.38,0.49))
+              +1.30*puff(origin,ray,vec3(0.48,0.17,0.05),vec3(0.42,0.31,0.55))
+              +1.10*puff(origin,ray,vec3(0.36,-0.24,0.24),vec3(0.39,0.34,0.48))
+              +0.85*puff(origin,ray,vec3(0.31,-0.04,-0.45),vec3(0.42,0.29,0.40));
+            float edge=1.0-smoothstep(0.72,1.0,dot(closest,closest));
+            float density=mix(0.9,1.4,noise(grainUV*8.2));
+            float alpha=(1.0-exp(-mass*density))*edge*strength*floorFade;
             gl_FragColor=vec4(0.0,0.0,0.0,alpha);
           }`
       });
       const geometry = new T.SphereGeometry(1, 32, 20);
       const volume = new T.Mesh(geometry, material);
       volume.name = 'preview-dark-fog';
-      volume.scale.set(width * .62, height * .77, width * .40);
-      volume.position.y = centerY;
+      volume.scale.set(width * .86, height * .95, width * .54);
+      volume.position.y = centerY + height * .07;
       // Fade the proxy before its back face hits the terrain depth buffer.
       const positions = geometry.attributes.position;
       const clearance = new Float32Array(positions.count);

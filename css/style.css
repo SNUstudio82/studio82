@@ -106,21 +106,25 @@ footer .dock{position:fixed;right:max(2px,env(safe-area-inset-right));bottom:max
 .work-reading-link{margin:.3em 0 .65em}
 .work-reading-panel .work-reading-bio{margin-bottom:.85em}
 .work-reading-bio,.work-reading-description{white-space:pre-line;overflow-wrap:anywhere}
-#work-text-layer.is-reading-panel ~ footer .atlas{position:fixed;top:max(62px,calc(env(safe-area-inset-top) + 48px));right:max(var(--map-inset,var(--pad)),env(safe-area-inset-right));--map:clamp(132px,37vw,152px);transform:none}
+#work-text-layer.is-reading-panel ~ footer .atlas{position:fixed;top:var(--map-top,max(62px,calc(env(safe-area-inset-top) + 48px)));right:max(var(--map-inset,var(--pad)),env(safe-area-inset-right));--map:clamp(132px,37vw,152px);transform:none}
 #work-text-layer.is-reading-panel ~ footer .atlas-panel{top:0;bottom:auto}
 #work-text-layer.is-reading-panel ~ footer #mobile-work-link{display:none}
 
 #mobile-work-link,.mobile-hint{display:none}
-#touch-stick{position:absolute;left:var(--stick-x);top:var(--stick-y);width:88px;height:88px;transform:translate(-50%,-50%);border:1px solid #ffffffa0;border-radius:50%;background:#15202a30;pointer-events:none}
-#touch-stick span{position:absolute;left:50%;top:50%;width:34px;height:34px;transform:translate(-50%,-50%) translate(var(--thumb-x,0px),var(--thumb-y,0px));border:1px solid #ffffffb0;border-radius:50%;background:#ffffff48}
+#touch-stick{display:none;position:absolute;left:calc(max(var(--pad),env(safe-area-inset-left)) + var(--round) + 56px);top:calc(100% - max(58px,calc(env(safe-area-inset-bottom) + 52px)));width:88px;height:88px;transform:translate(-50%,-50%);border:1px solid #ffffffa0;border-radius:50%;background:#15202a30;opacity:.7;pointer-events:none}
+#touch-stick span{position:absolute;left:50%;top:50%;width:34px;height:34px;transform:translate(-50%,-50%);border:1px solid #ffffffb0;border-radius:50%;background:#ffffff48}
+#touch-stick.is-active{display:block;left:var(--stick-x);top:var(--stick-y);opacity:1}
+#touch-stick.is-active span{transform:translate(-50%,-50%) translate(var(--thumb-x),var(--thumb-y))}
 @media(pointer:coarse){
+  #scene.ready ~ #touch-stick{display:block}
+  header .toolbar{position:relative;z-index:1}
   .help-panel .desktop-hint{display:none}
   .mobile-hint{display:inline}
   .toolbar #audio{display:none}
   .help-panel #audio{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;margin-top:4px;padding:0 2px;border:0;border-top:1px solid #ffffff55;background:transparent;color:inherit;font:inherit;font-size:14px;text-shadow:inherit;pointer-events:auto;cursor:pointer;touch-action:manipulation}
   .help-panel #audio svg{width:20px;height:20px}
   .help-panel .audio-label{display:inline}
-  .atlas{position:fixed;top:max(70px,calc(env(safe-area-inset-top) + 54px));right:max(var(--map-inset),env(safe-area-inset-right));width:var(--map);transform:none;--map:clamp(132px,37vw,172px);--map-inset:2px}
+  .atlas{position:fixed;top:var(--map-top);right:max(var(--map-inset),env(safe-area-inset-right));width:var(--map);transform:none;--map:clamp(132px,37vw,172px);--map-inset:2px;--map-top:max(42px,calc(env(safe-area-inset-top) + 26px))}
   .atlas-panel{top:0;bottom:auto}
   footer .actions{position:fixed;right:max(var(--pad),env(safe-area-inset-right));bottom:max(22px,env(safe-area-inset-bottom));align-items:stretch;gap:6px}
   footer .actions button{min-width:58px;min-height:46px;touch-action:manipulation}

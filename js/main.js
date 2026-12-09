@@ -1155,7 +1155,8 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     if(e.target?.closest?.('#atlas,#help,#help-panel')) return;
     if(e.detail>0&&e.target?.closest?.('button')) canvas.focus({preventScroll:true});
   });
-  function clearInput(){held.clear();stick=null;touchStick.hidden=true;drag=null;}
+  function releaseStick(){stick=null;touchStick.classList.remove('is-active');}
+  function clearInput(){held.clear();releaseStick();drag=null;}
   let drag=null, lookFree=false, lookOffset=0;
   function dismissWorkReading(){
     inspecting=0;
@@ -1214,9 +1215,11 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     if(isStick?stick:drag) return;
     canvas.focus({preventScroll:true}); canvas.setPointerCapture(e.pointerId);
     if(isStick){
-      stick={id:e.pointerId,ox:e.clientX,oy:e.clientY,x:0,z:0,moved:false};
+      const base=touchStick.getBoundingClientRect();
+      const onBase=Math.hypot(e.clientX-base.x-base.width/2,e.clientY-base.y-base.height/2)<base.width/2;
+      stick={id:e.pointerId,ox:e.clientX,oy:e.clientY,x:0,z:0,moved:false,onBase};
       positionStick(e.clientX-rect.left,e.clientY-rect.top,0,0);
-      touchStick.hidden=false;
+      touchStick.classList.add('is-active');
       return;
     }
     drag={id:e.pointerId,x:e.clientX,y:e.clientY,ox:e.clientX,oy:e.clientY,moved:false};
@@ -1256,9 +1259,9 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     const isStick=stick?.id===e.pointerId;
     const gesture=isStick?stick:drag;
     if(gesture?.id!==e.pointerId) return;
-    if(isStick){stick=null;touchStick.hidden=true;}
+    if(isStick)releaseStick();
     else drag=null;
-    if(name!=='pointerup'||gesture.moved||cliffFade) return;
+    if(name!=='pointerup'||gesture.moved||gesture.onBase||cliffFade) return;
     const work=previews.press(e.clientX,e.clientY,!isStick&&e.pointerType==='touch'?28:0);
     if(work?.artistLink)openArtistLink(work.artistLink);
     else if(work&&!waterExit&&mode!=='falling')travelToWork(work.id);

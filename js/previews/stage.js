@@ -122,6 +122,73 @@
       return glass;
     }
 
+    function darkFog(group, width, height, centerY, strength) {
+      const eye = new T.Vector3();
+      const material = new T.ShaderMaterial({
+        transparent: true, depthWrite: false, side: T.BackSide, toneMapped: false,
+        uniforms: {eye: {value: eye}, strength: {value: strength}},
+        vertexShader: `attribute float groundClearance;
+          varying vec3 surface;
+          varying float distanceFade;
+          varying float floorFade;
+          void main(){
+            surface=position;
+            distanceFade=1.0-smoothstep(28.0,56.0,length(modelViewMatrix[3].xyz));
+            floorFade=smoothstep(0.2,2.2,groundClearance);
+            gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
+          }`,
+        fragmentShader: `uniform vec3 eye;
+          uniform float strength;
+          varying vec3 surface;
+          varying float distanceFade;
+          varying float floorFade;
+          float grain(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+          float noise(vec2 p){
+            vec2 cell=floor(p), f=fract(p);
+            f=f*f*(3.0-2.0*f);
+            return mix(mix(grain(cell),grain(cell+vec2(1.0,0.0)),f.x),
+              mix(grain(cell+vec2(0.0,1.0)),grain(cell+vec2(1.0)),f.x),f.y);
+          }
+          void main(){
+            // Intersect the view ray with the unit volume in local coordinates.
+            vec3 ray=normalize(surface-eye);
+            float nearCenter=-dot(eye,ray);
+            vec3 closest=eye+ray*nearCenter;
+            float radiusSquared=dot(closest,closest);
+            float halfSpan=sqrt(max(0.0,1.0-radiusSquared));
+            float span=max(0.0,nearCenter+halfSpan)-max(0.0,nearCenter-halfSpan);
+            float edge=1.0-smoothstep(0.20,1.0,radiusSquared);
+            vec2 drift=closest.xy+closest.z*vec2(0.5,0.35);
+            float density=mix(0.78,1.38,noise(drift*3.6));
+            float alpha=(1.0-exp(-span*density))*edge*strength*distanceFade*floorFade;
+            gl_FragColor=vec4(0.0,0.0,0.0,alpha);
+          }`
+      });
+      const geometry = new T.SphereGeometry(1, 32, 20);
+      const volume = new T.Mesh(geometry, material);
+      volume.name = 'preview-dark-fog';
+      volume.scale.set(width * .62, height * .77, width * .40);
+      volume.position.y = centerY;
+      // Fade the proxy before its back face hits the terrain depth buffer.
+      const positions = geometry.attributes.position;
+      const clearance = new Float32Array(positions.count);
+      const point = new T.Vector3();
+      group.updateMatrix();
+      for (let i = 0; i < positions.count; i++) {
+        point.fromBufferAttribute(positions, i).multiply(volume.scale).add(volume.position).applyMatrix4(group.matrix);
+        const ground = opts.groundAt(point.x, point.z);
+        clearance[i] = point.y - (Number.isFinite(ground) ? ground : -1);
+      }
+      geometry.setAttribute('groundClearance', new T.BufferAttribute(clearance, 1));
+      // Composite behind both the art's alpha and the floating labels.
+      volume.renderOrder = -1;
+      volume.raycast = () => {};
+      volume.onBeforeRender = (_renderer, _scene, camera) => {
+        volume.worldToLocal(camera.getWorldPosition(eye));
+      };
+      return volume;
+    }
+
     for (const mount of opts.mounts) {
       const work = api.describe(mount);
       const group = new T.Group();
@@ -215,6 +282,10 @@
       mesh.name = 'preview-hit-' + work.id;
       mesh.userData.preview = work.id;
       group.add(mesh);
+      if (work.darkFog) {
+        const {width, height} = mesh.geometry.parameters;
+        group.add(darkFog(group, width, height, mesh.position.y, work.darkFog));
+      }
       opts.scene.add(group);
       const item = {
         work, group, mesh, material, foot, mob,

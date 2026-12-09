@@ -37,3 +37,23 @@ ERROR: 0:92: 'g' :  field selection requires structure, vector, or interface blo
 
 [1209/151837.699:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:254] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
 [1209/151837.704:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:254] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
+[1209/152836.371:INFO:CONSOLE:1] "Scripts "build/three.js" and "build/three.min.js" are deprecated with r150+, and will be removed with r160. Please use ES Modules or alternatives: https://threejs.org/docs/index.html#manual/en/introduction/Installation", source: http://127.0.0.1:4187/vendor/three.js (1)
+[1209/152837.886:INFO:CONSOLE:7] "THREE.WebGLRenderer: KHR_parallel_shader_compile extension not supported.", source: http://127.0.0.1:4187/vendor/three.js (7)
+[1209/152838.040:INFO:CONSOLE:7] "THREE.WebGLRenderer: KHR_parallel_shader_compile extension not supported.", source: http://127.0.0.1:4187/vendor/three.js (7)
+[1209/152838.478:INFO:CONSOLE:7] "THREE.WebGLRenderer: KHR_parallel_shader_compile extension not supported.", source: http://127.0.0.1:4187/vendor/three.js (7)
+[1209/152839.118:INFO:CONSOLE:572] "The AudioContext was not allowed to start. It must be resumed (or created) after a user gesture on the page. https://developer.chrome.com/blog/autoplay/#web_audio", source: http://127.0.0.1:4187/js/main.js (572)
+[1209/152848.273:WARNING:ui\gl\angle_platform_impl.cc:42] Shader.cpp:768 (gl::Shader::resolveCompile): Compiler log: ERROR: 0:90: 'map' : undeclared identifier
+ERROR: 0:90: 'textureGrad' : no matching overloaded function found
+ERROR: 0:90: 'rgb' :  field selection requires structure, vector, or interface block on left hand side
+ERROR: 0:90: '=' : dimension mismatch
+ERROR: 0:90: '=' : cannot convert from 'const mediump float' to 'highp 3-component vector of float'
+ERROR: 0:91: 'map' : undeclared identifier
+ERROR: 0:91: 'textureGrad' : no matching overloaded function found
+ERROR: 0:91: 'g' :  field selection requires structure, vector, or interface block on left hand side
+ERROR: 0:92: 'map' : undeclared identifier
+ERROR: 0:92: 'textureGrad' : no matching overloaded function found
+ERROR: 0:92: 'g' :  field selection requires structure, vector, or interface block on left hand side
+
+[1209/152852.547:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:254] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
+[1209/152852.549:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:254] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
+[1209/152852.549:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:254] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.

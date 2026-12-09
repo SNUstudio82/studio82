@@ -145,9 +145,9 @@
       const e = edges(lz);
       return lx >= e[0] && lx <= e[1];
     }
-    const returnMargin = 12 / LAND;
-    function beyondBoundary(x, z) {
+    function beyondBoundary(x, z, flying = false) {
       if (contains(x, z)) return false;
+      const returnMargin = (flying ? 18 : 12) / LAND;
       const [lx, lz] = localOf(x, z);
       const first = Math.max(0, Math.ceil((lz - returnMargin - zMin) / rowH));
       const last = Math.min(rows, Math.floor((lz + returnMargin - zMin) / rowH));

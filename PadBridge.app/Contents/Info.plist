@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>kr.padbridge.mac</string>
+<key>CFBundleName</key><string>PadBridge</string>
+<key>CFBundleDisplayName</key><string>PadBridge</string>
+<key>CFBundleExecutable</key><string>PadBridge</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.2.0</string>
+<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSInputMonitoringUsageDescription</key><string>조이패드 버튼과 스틱 입력을 읽어 키보드·마우스 동작으로 변환합니다.</string>
+<key>NSHumanReadableCopyright</key><string>PadBridge · Local controller mapper</string>
+</dict></plist>

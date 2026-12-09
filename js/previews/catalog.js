@@ -22,7 +22,7 @@
   const MEDIA = {
     1: {kind: 'mob', population: 100, motionScale: 1.4, labelLift: 3.0},
     // 이시은 〈Paint by Numbers〉: 가까이서 작은 숫자를 읽을 수 있도록 원본 폭을 사용합니다.
-    6: {poster: '이시은/이시은 프리뷰.png', aspect: 1600 / 1300, posterWidth: 1600},
+    6: {poster: '이시은/이시은 프리뷰.png', aspect: 1600 / 1300, posterWidth: 1600, readingBeside: true},
     9: {poster: 'work-09-notation-321.png', detailPoster: '손서영/손서영 최종.png',
       aspect: 4641 / 2348, foot: 1.1, posterWidth: 2560},
     // 조한진 〈RhythmicVisual v12-lite〉: 일곱 리듬 커브를 앞뒤로 배치한 실시간 설치.
@@ -65,7 +65,7 @@
     // cards: 이미지 기준 [왼, 위, 오른, 아래] 비율(0~1), radius: 모서리 반경(월드 단위).
     5: {poster: 'work-05-coffee-trace.png', video: 'work-05-coffee-trace-alpha.mp4', packedAlphaVideo: true,
       aspect: 3.2, foot: 0.9, labelLift: 4.4, videoFlipX: false,
-      overlay: {image: '손예서_메인이미지.svg', scale: 1.9, lift: 2.0, opacity: 0.98, square: true},
+      overlay: {image: '손예서_메인이미지.svg', scale: 1.9, lift: 3.0, opacity: 0.98, square: true},
       glass: {cards: [[0.0093, 0.0297, 0.3027, 0.9688], [0.3530, 0.0297, 0.6465, 0.9688], [0.6968, 0.0297, 0.9902, 0.9688]], radius: 0.11}},
     7: {poster: 'work-07-ending-poster.png', video: 'work-07-ending-alpha.mp4', packedAlphaVideo: true, aspect: 16 / 9}
   };

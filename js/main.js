@@ -441,7 +441,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   const gravity=12.8;
   const flightGravity=10.2;
   let mode='ground', airY=0, verticalSpeed=0, paused=false, homing=false, homeStage='climb';
-  const flight={yaw:0,pitch:0,bank:0,speed:0,takeoff:0};
+  const flight={yaw:0,pitch:0,bank:0,steer:0,speed:0,takeoff:0};
   const previousAttitude=new T.Quaternion(), airAttitude=new T.Quaternion();
   const followPoint=new T.Vector3();
   const jumpButton=document.querySelector('#jump'), flightButton=document.querySelector('#flight');
@@ -453,8 +453,16 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   const movement = new T.Vector2();
   let stick = null;
   const keyDir = {ArrowUp:[0,-1],KeyW:[0,-1],ArrowDown:[0,1],KeyS:[0,1],ArrowLeft:[-1,0],KeyA:[-1,0],ArrowRight:[1,0],KeyD:[1,0]};
+  const padBridge=new URLSearchParams(window.location.search).get('pad')==='bridge';
+  const bridgeMove={Numpad4:[-1,0],Numpad6:[1,0],Numpad8:[0,-1],Numpad2:[0,1]};
+  const bridgeLook={Numpad1:[-1,0],Numpad3:[1,0],Numpad7:[0,-1],Numpad9:[0,1]};
+  const bridgeActions={Numpad0:'jump',NumpadDecimal:'flight',NumpadSubtract:'map',NumpadAdd:'waterExit'};
+  if(padBridge) Object.assign(keyDir,bridgeMove);
+  const idlePad=window.StudioGamepad?.idle||{moveX:0,moveZ:0,lookX:0,lookY:0,moving:false,actions:[]};
+  const readPad=window.StudioGamepad?.create()||(()=>idlePad);
+  let padInput=idlePad;
   function moveInput(){
-    movement.set(stick?.x||0,stick?.z||0);
+    movement.set((stick?.x||0)+padInput.moveX,(stick?.z||0)+padInput.moveZ);
     for(const key of held)if(keyDir[key]){
       movement.x+=keyDir[key][0];movement.y+=keyDir[key][1];
     }
@@ -815,6 +823,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   function setMode(next){
     mode=next;
     const inFlight=mode==='flying'||mode==='landing';
+    if(!inFlight) flight.steer=0;
     jumpButton.disabled=mode!=='ground';
     flightLabel.textContent=mode==='flying'?'착륙':mode==='landing'?'다시 이륙':'이륙';
     flightButton.toggleAttribute('data-landing-action',mode==='flying');
@@ -1156,6 +1165,31 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   function releaseStick(){stick=null;touchStick.classList.remove('is-active');}
   function clearInput(){held.clear();releaseStick();drag=null;}
   let drag=null, lookFree=false, lookOffset=0;
+  function performPadAction(action){
+    if(action==='map'){exhibition.showMap();return;}
+    if(cliffFade||homing) return;
+    if(action==='jump') jump();
+    else if(action==='flight') toggleFlight();
+    else if(action==='waterExit') jumpOutOfWater();
+  }
+  function turnView(yaw,pitch){
+    orbit.yaw-=yaw;
+    orbit.pitch=T.MathUtils.clamp(orbit.pitch+pitch,-1.2,.83);
+    if((mode==='flying'||mode==='landing')&&!homing&&!roofDrop){
+      flight.yaw=orbit.yaw; lookFree=false; lookOffset=0;
+    }
+  }
+  function updatePadLook(dt){
+    let x=padInput.lookX,y=padInput.lookY;
+    if(padBridge) for(const key of held) if(bridgeLook[key]){
+      x+=bridgeLook[key][0];y+=bridgeLook[key][1];
+    }
+    if((!x&&!y)||drag||cliffFade) return;
+    turnView(x*1.85*dt,y*1.25*dt);
+    if((mode==='flying'||mode==='landing')&&(homing||roofDrop)){
+      lookFree=true; lookOffset=wrap(orbit.yaw-flight.yaw);
+    }
+  }
   function dismissWorkReading(){
     inspecting=0;
     exhibition.focusLabels(0);
@@ -1176,8 +1210,19 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       exhibition.showMap();
       return;
     }
-    if(e.target?.closest?.('#atlas')) return;
     if(e.metaKey||e.ctrlKey||e.altKey||e.target?.closest?.('input,textarea,select,[contenteditable="true"]')) return;
+    if(padBridge && (bridgeActions[e.code]||bridgeLook[e.code]||bridgeMove[e.code])){
+      e.preventDefault();
+      if(bridgeLook[e.code]) held.add(e.code);
+      else if(bridgeMove[e.code]){
+        if(!homing) held.add(e.code);
+      }else if(!e.repeat&&!held.has(e.code)){
+        held.add(e.code);
+        performPadAction(bridgeActions[e.code]);
+      }
+      return;
+    }
+    if(e.target?.closest?.('#atlas')) return;
     if(homing){
       if(e.code==='Space'||keyDir[e.code]||e.code==='ShiftLeft'||e.code==='ShiftRight'||e.code==='KeyF') e.preventDefault();
       return;
@@ -1195,9 +1240,9 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     e.preventDefault(); held.add(e.code);
   });
   window.addEventListener('keyup',e=>held.delete(e.code));
-  window.addEventListener('blur',()=>{paused=true;clearInput();syncTravelAudio(true);});
+  window.addEventListener('blur',()=>{paused=true;clearInput();padInput=readPad(false);syncTravelAudio(true);});
   window.addEventListener('focus',()=>{paused=false;syncTravelAudio(true);});
-  document.addEventListener('visibilitychange',()=>{if (document.hidden) { clearInput(); previews.pause(); exhibition.pause(); } syncTravelAudio(true);});
+  document.addEventListener('visibilitychange',()=>{if (document.hidden) { clearInput(); padInput=readPad(false); previews.pause(); exhibition.pause(); } syncTravelAudio(true);});
   const stickRadius=39;
   function positionStick(x,y,thumbX,thumbY){
     touchStick.style.setProperty('--stick-x',x+'px');
@@ -1205,11 +1250,18 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     touchStick.style.setProperty('--thumb-x',thumbX+'px');
     touchStick.style.setProperty('--thumb-y',thumbY+'px');
   }
+  const world=canvas.closest('#world');
+  function blockTouchSelection(e){
+    if(touchControls.matches||e.pointerType==='touch') e.preventDefault();
+  }
+  world.addEventListener('selectstart',blockTouchSelection);
+  world.addEventListener('contextmenu',blockTouchSelection);
   canvas.addEventListener('pointerdown',e=>{
     if(e.button!==0||cliffFade) return;
     const rect=canvas.getBoundingClientRect();
     const isStick=e.pointerType==='touch' && e.clientX<rect.left+rect.width/2;
     if(isStick?stick:drag) return;
+    if(e.pointerType==='touch') e.preventDefault();
     canvas.focus({preventScroll:true}); canvas.setPointerCapture(e.pointerId);
     if(isStick){
       const base=touchStick.getBoundingClientRect();
@@ -1240,10 +1292,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
         lookOffset=wrap(orbit.yaw-flight.yaw);
       }
     }
-    orbit.yaw-=(e.clientX-drag.x)*.006; orbit.pitch=T.MathUtils.clamp(orbit.pitch+(e.clientY-drag.y)*.0045,-1.2,.83);
-    if((mode==='flying'||mode==='landing') && !homing && !roofDrop){
-      flight.yaw=orbit.yaw; lookFree=false; lookOffset=0;
-    }
+    turnView((e.clientX-drag.x)*.006,(e.clientY-drag.y)*.0045);
     drag.x=e.clientX; drag.y=e.clientY;
   });
   function openArtistLink(id){
@@ -1297,8 +1346,14 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     const guided=!!guide;
     const arcLanding=(landing && !guided) || !!(guided && guide.arc);
     flight.takeoff=Math.max(0,flight.takeoff-dt);
-    flight.bank+= (-turn*1.2-flight.bank)*ease(guided?5:11,dt);
-    if(!guided) flight.yaw=wrap(flight.yaw-turn*2.6*dt+Math.sin(flight.bank)*.85*dt);
+    const analogSteering=stick||padInput.moveX||padInput.moveZ;
+    const keyboardSteering=!guided&&!analogSteering;
+    flight.steer=keyboardSteering?T.MathUtils.lerp(flight.steer,turn,ease(5.5,dt)):turn;
+    flight.bank+=(-flight.steer*(keyboardSteering?.82:1.2)-flight.bank)*ease(guided?5:keyboardSteering?6:11,dt);
+    if(!guided){
+      const yawSpeed=flight.steer*(keyboardSteering?1.75:2.6)-Math.sin(flight.bank)*(keyboardSteering?.42:.85);
+      flight.yaw=wrap(flight.yaw-yawSpeed*dt);
+    }
     if(arcLanding){
       const glide=guide&&guide.glide!=null?guide.glide:2.2;
       flight.speed+=(glide-flight.speed)*ease(guided?4.5:.8,dt);
@@ -1556,11 +1611,12 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   }
   function move(dt) {
     if(mode==='falling'){fall(dt);return;}
-    if(arrival&&(held.size||stick?.moved)) arrival=null;
+    if(arrival&&(held.size||stick?.moved||padInput.moving)) arrival=null;
     const {x,y:z}=moveInput();
     if(mode==='flying'||mode==='landing'){
       if(cling) releaseCling();
-      fly(dt,stick?x:Math.sign(x),stick?-z:-Math.sign(z));return;
+      const analog=stick||padInput.moveX||padInput.moveZ;
+      fly(dt,analog?x:Math.sign(x),analog?-z:-Math.sign(z));return;
     }
     desired.set(x,0,z);
     if(desired.lengthSq()>0){
@@ -1682,7 +1738,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   }
   function view(dt,snap=false){
     if(inspecting&&!homing){
-      if(held.size||stick?.moved||drag?.moved||mode!=='ground')inspecting=0;
+      if(held.size||stick?.moved||drag?.moved||padInput.moving||mode!=='ground')inspecting=0;
       else{
         const frame=previews.viewFor(inspecting,camera.aspect,camera.fov);
         if(frame){
@@ -1868,8 +1924,10 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     tunePixels(now, now-last);
     const elapsed=Math.min(Math.max((now-last)*.001,0),.07);last=now;
     const steps=Math.max(1,Math.ceil(elapsed/(1/90)));
+    padInput=readPad(sceneReady&&!padBridge&&!paused&&!document.hidden);
+    for(const action of padInput.actions) performPadAction(action);
     if(mode==='falling' && !cliffFade && now-fallStartedAt>=900) beginCliffFade(now);
-    if(!paused&&!document.hidden&&!cliffFade&&!homing&&!waterExit&&!mobReview?.active&&mode!=='falling'&&exhibition.beyondBoundary(location.x,location.z)){
+    if(!paused&&!document.hidden&&!cliffFade&&!homing&&!waterExit&&!mobReview?.active&&mode!=='falling'&&exhibition.beyondBoundary(location.x,location.z,mode==='flying')){
       arrival=null;clearInput();beginCliffFade(now);
     }
     if(!paused&&!document.hidden&&mobReview?.active)mobReview.step(elapsed);
@@ -1896,6 +1954,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       }
       pose();
     }
+    if(!paused&&!document.hidden) updatePadLook(elapsed);
     view(elapsed);if(now-lastUI>110){updateHUD();lastUI=now;}
     if(sceneReady && !introArmed){introArmed=true; exhibition.armIntro(now);}
     if(sceneReady&&layoutCheck&&!layoutReported&&exhibition.labels.length===exhibition.mounts.length){
@@ -1907,7 +1966,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       }).join('\n');
     }
     if(travelCheck)travelCheck.textContent=`${mode} ${homing?homeStage:'도착'}: ${location.x.toFixed(1)}, ${location.z.toFixed(1)} → ${homeTarget.x.toFixed(1)}, ${homeTarget.z.toFixed(1)} / 경유 ${homeTarget.route?.length||0} / 관람 ${inspecting}`;
-    exhibition.sync(now, location.x, location.z, eight.position.y, camera, held.size>0 || !!stick || !!drag, document.hidden);
+    exhibition.sync(now, location.x, location.z, eight.position.y, camera, held.size>0 || !!stick || !!drag || padInput.moving, document.hidden);
     previews.update(now, elapsed, location, velocity, camera, document.hidden || paused, {x:location.x,z:location.z,height:Math.max(0,eight.position.y-location.y),mode,present:sceneReady&&!cliffFade,vx:velocity.x,vz:velocity.z}, inspecting);
     updateDusk(elapsed);
     mobReview?.update(now,elapsed);

@@ -6,7 +6,7 @@ window.STUDIO_ARTIST_LINKS = {
   "3": "https://the-captured-moment.vercel.app",
   "4": "https://chance-chanss.github.io/pureo-ilgi/",
   "5": "https://sue5259.github.io/coffee/participate/",
-  "6": "https://www.instagram.com/leeesieun/",
+  "6": "https://leeesieun.github.io/paint-by-numbers/",
   "7": "https://www.instagram.com/urimeune/",
   "9": "https://www.instagram.com/k4i4s/",
   "10": "https://claude.ai/artifact/FFuWfydrGT5YMD8XVCnVVc",

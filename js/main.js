@@ -1165,6 +1165,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   function releaseStick(){stick=null;touchStick.classList.remove('is-active');}
   function clearInput(){held.clear();releaseStick();drag=null;mousePoint=null;}
   let drag=null, mousePoint=null, lookFree=false, lookOffset=0;
+  const mouseEdgeWidth=16, mouseEdgeSpeed=1.85;
   function performPadAction(action){
     if(action==='map'){exhibition.showMap();return;}
     if(cliffFade||homing) return;
@@ -1178,6 +1179,19 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     if((mode==='flying'||mode==='landing')&&!homing&&!roofDrop){
       flight.yaw=orbit.yaw; lookFree=false; lookOffset=0;
     }
+  }
+  // Keep the framing steady for automatic travel, reading and link selection.
+  function canLookWithMouse(){
+    return mousePoint&&!mousePoint.buttons&&!drag&&sceneReady&&!paused&&!document.hidden&&!cliffFade&&!homing&&!arrival&&!inspecting;
+  }
+  function updateMouseEdgeLook(dt){
+    if(!canLookWithMouse()) return;
+    const {x,y}=mousePoint, width=window.innerWidth;
+    if(x<0||x>=width||y<0||y>=window.innerHeight) return;
+    const distance=Math.max(0,Math.min(x,width-1-x));
+    if(distance>=mouseEdgeWidth) return;
+    const direction=x<width/2?-1:1;
+    turnView(direction*mouseEdgeSpeed*(1-distance/mouseEdgeWidth)*dt,0);
   }
   function updatePadLook(dt){
     let x=padInput.lookX,y=padInput.lookY;
@@ -1256,13 +1270,15 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   }
   world.addEventListener('selectstart',blockTouchSelection);
   world.addEventListener('contextmenu',blockTouchSelection);
-  canvas.addEventListener('pointerenter',e=>{
-    if(e.pointerType==='mouse') mousePoint={x:e.clientX,y:e.clientY};
-  });
+  function trackMouse(e){
+    if(e.pointerType==='mouse') mousePoint={x:e.clientX,y:e.clientY,buttons:e.buttons};
+  }
+  canvas.addEventListener('pointerenter',trackMouse);
   canvas.addEventListener('pointerleave',e=>{
     if(e.pointerType==='mouse') mousePoint=null;
   });
   canvas.addEventListener('pointerdown',e=>{
+    trackMouse(e);
     if(e.button!==0||cliffFade) return;
     const rect=canvas.getBoundingClientRect();
     const isStick=e.pointerType==='touch' && e.clientX<rect.left+rect.width/2;
@@ -1282,7 +1298,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
   canvas.addEventListener('pointermove',e=>{
     const previousMousePoint=mousePoint;
     const isMouse=e.pointerType==='mouse';
-    if(isMouse) mousePoint={x:e.clientX,y:e.clientY};
+    trackMouse(e);
     if(stick?.id===e.pointerId){
       const dx=e.clientX-stick.ox,dy=e.clientY-stick.oy,length=Math.hypot(dx,dy);
       const scale=length>stickRadius?stickRadius/length:1;
@@ -1294,8 +1310,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       return;
     }
     if(drag?.id!==e.pointerId){
-      // Keep the framing steady for automatic travel, reading and link selection.
-      if(isMouse&&previousMousePoint&&!e.buttons&&!drag&&sceneReady&&!paused&&!cliffFade&&!homing&&!arrival&&!inspecting)
+      if(isMouse&&previousMousePoint&&canLookWithMouse())
         turnView((e.clientX-previousMousePoint.x)*.0035,(e.clientY-previousMousePoint.y)*.0026);
       return;
     }
@@ -1316,6 +1331,8 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
     else{const note=document.querySelector('#artist-link-note');note.textContent='이 작가의 링크는 준비 중입니다.';note.hidden=false;clearTimeout(note.hideTimer);note.hideTimer=setTimeout(()=>note.hidden=true,2500);}
   }
   for(const name of ['pointerup','pointercancel','lostpointercapture']) canvas.addEventListener(name,e=>{
+    if(name==='pointerup') trackMouse(e);
+    if(name==='pointercancel'&&e.pointerType==='mouse') mousePoint=null;
     const isStick=stick?.id===e.pointerId;
     const gesture=isStick?stick:drag;
     if(gesture?.id!==e.pointerId) return;
@@ -1969,6 +1986,7 @@ vec4 stoneCoat(vec2 p, vec2 dx, vec2 dy){
       pose();
     }
     if(!paused&&!document.hidden) updatePadLook(elapsed);
+    updateMouseEdgeLook(elapsed);
     view(elapsed);if(now-lastUI>110){updateHUD();lastUI=now;}
     if(sceneReady && !introArmed){introArmed=true; exhibition.armIntro(now);}
     if(sceneReady&&layoutCheck&&!layoutReported&&exhibition.labels.length===exhibition.mounts.length){

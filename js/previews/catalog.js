@@ -9,7 +9,7 @@
 //   width  : 판 가로 길이 (생략하면 5.68). 세로 영상은 좁게, 여러 점을 나란히 둔 판은 넓게.
 //   foot   : 판 아래쪽이 바닥(물 위 전시는 수면)에서 떠 있는 높이 (생략하면 땅 위 0.45, 물 위 3.05)
 //   labelLift : 번호 라벨을 띄울 높이. 넓은 판이 옆 라벨을 가릴 때 판 위로 올립니다.
-//   투명 배경 영상(VP9 알파 webm)과 투명 PNG 포스터도 그대로 쓸 수 있습니다.
+//   packedAlphaVideo : 위쪽에 색, 아래쪽에 알파 마스크를 넣은 MP4를 투명 영상으로 재생합니다.
 // 등록하지 않은 번호는 지금처럼 임시 그림(image / clip / solid)으로 표시됩니다.
 // 화면 안의 영상은 384px/12fps 미리보기로 계속 재생하고, 가까운 작품만 원본으로 전환합니다.
 (function (root) {
@@ -18,11 +18,13 @@
   const TOWER = {width: 14.77, height: 33.68, depth: 13.77};
   const WORK_SPAN = TOWER.height * 2 / 5;
   const RHYTHM_SCALE = WORK_SPAN / 6.2;
+  const PAINT_BY_NUMBERS = '이시은/paint-by-numbers-';
   const SOUNDKNOT_ALPHA = '박동원/소리매듭-투명/';
   const MEDIA = {
     1: {kind: 'mob', population: 100, motionScale: 1.4, labelLift: 3.0},
-    // 이시은 〈Paint by Numbers〉: 가까이서 작은 숫자를 읽을 수 있도록 원본 폭을 사용합니다.
-    6: {poster: '이시은/이시은 프리뷰.png', aspect: 1600 / 1300, posterWidth: 1600, readingBeside: true},
+    // 이시은 〈Paint by Numbers〉: 작은 숫자가 들어간 세로형 투명 영상.
+    6: {poster: PAINT_BY_NUMBERS + 'poster.png', video: PAINT_BY_NUMBERS + 'alpha.mp4',
+      packedAlphaVideo: true, aspect: 8 / 11, posterWidth: 800, readingBeside: true},
     9: {poster: 'work-09-notation-321.png', detailPoster: '손서영/손서영 최종.png',
       aspect: 4641 / 2348, foot: 1.1, posterWidth: 2560},
     // 조한진 〈RhythmicVisual v12-lite〉: 일곱 리듬 커브를 앞뒤로 배치한 실시간 설치.
@@ -72,7 +74,8 @@
 
   const PREVIEW_VIDEO = {
     2:'preview-02-sunset.mp4', 3:'preview-03-droplet.mp4',
-    5:'preview-05-coffee-trace-alpha.mp4', 7:'preview-07-ending-alpha.mp4', 10:SOUNDKNOT_ALPHA + 'soundknot-alpha-preview.mp4'
+    5:'preview-05-coffee-trace-alpha.mp4', 6:PAINT_BY_NUMBERS + 'alpha-preview.mp4',
+    7:'preview-07-ending-alpha.mp4', 10:SOUNDKNOT_ALPHA + 'soundknot-alpha-preview.mp4'
   };
   const KINDS = ['image', 'clip', 'solid'];
   const LOW = 40;
